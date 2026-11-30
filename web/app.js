@@ -50,6 +50,7 @@ for (const j of Object.values(demo.jobs)) if (['queued','downloading','processin
 let state = config.mode === 'demo' ? demo : {slots:{},jobs:{}};
 let currentSlot = 0, searchController, searchVersion = 0, toastTimeout, pollingTimer = null, polling = false, lastPollError = false, frameGeneration = 0;
 let playingTrackId = null;
+let pendingStation=null,pendingLogoData='';
 const apiControllers = new Set();
 const active = new Set(['queued','downloading','processing','uploading']);
 const demoTimers = new Map();
@@ -163,9 +164,9 @@ $('slots').addEventListener('error',event=>{
   event.target.remove();art?.classList.remove('station-art');
 },true);
 function setTab(type){const song=type==='song';$('song-tab').setAttribute('aria-selected',song);$('radio-tab').setAttribute('aria-selected',!song);$('search-form').hidden=!song;$('radio-form').hidden=song;$('results').replaceChildren();showError('search-error','');$('search-status').hidden=true;searchController?.abort();searchVersion++;}
-function openPicker(i){currentSlot=i;$('slot-label').textContent='ESPACIO '+String(i+1).padStart(2,'0');$('search-form').reset();$('radio-form').reset();setTab('song');$('picker').showModal();setTimeout(()=>$('artist').focus(),30);}
+function openPicker(i){currentSlot=i;pendingStation=null;pendingLogoData='';$('station-logo-panel').hidden=true;$('radio-form').hidden=false;$('results').hidden=false;$('slot-label').textContent='ESPACIO '+String(i+1).padStart(2,'0');$('search-form').reset();$('radio-form').reset();setTab('song');$('picker').showModal();setTimeout(()=>$('artist').focus(),30);}
 $('song-tab').onclick=()=>setTab('song');$('radio-tab').onclick=()=>setTab('station');
-$('picker').addEventListener('close',()=>{searchController?.abort();searchVersion++;$('search-button').disabled=false;});
+$('picker').addEventListener('close',()=>{searchController?.abort();searchVersion++;$('search-button').disabled=false;pendingStation=null;pendingLogoData='';$('station-logo-panel').hidden=true;$('radio-form').hidden=false;$('results').hidden=false;});
 $('search-form').onsubmit=async event=>{
   event.preventDefault(); const artist=$('artist').value.trim(), title=$('song').value.trim();if(!artist||!title)return;
   const version=++searchVersion;searchController?.abort();searchController=new AbortController();
@@ -209,12 +210,31 @@ function startDemo(result,slot){
   },delay)));
   saveDemo();render();
 }
-async function saveStation(station){
-  const generation=frameGeneration;let logoNormalized=null;
+function showStationLogoPanel(station){
+  pendingStation=station;pendingLogoData='';$('station-logo-file').value='';
+  $('station-logo-station-name').textContent=station.title;
+  $('station-logo-caption').textContent='Usaremos el logo del directorio si está disponible. Puedes elegir una imagen PNG, JPEG, WebP o GIF de hasta 2 MiB.';
+  $('station-logo-reset').hidden=true;$('station-logo-status').hidden=true;$('station-logo-status').textContent='';
+  showError('station-logo-error','');
+  const image=safeImageUrl(station.favicon);$('station-logo-preview').hidden=!image;$('station-logo-preview').src=image;
+  $('station-logo-placeholder').hidden=Boolean(image);$('station-logo-placeholder').textContent=image?'':'Sin logo disponible';
+  $('radio-form').hidden=true;$('results').hidden=true;$('search-status').hidden=true;$('station-logo-panel').hidden=false;
+}
+function restoreStationLogoDirectory(){
+  if(!pendingStation)return;
+  pendingLogoData='';$('station-logo-file').value='';
+  const image=safeImageUrl(pendingStation.favicon);$('station-logo-preview').hidden=!image;$('station-logo-preview').src=image;
+  $('station-logo-placeholder').hidden=Boolean(image);$('station-logo-reset').hidden=true;
+  $('station-logo-caption').textContent=image?'Usaremos el logo del directorio.':'La emisora se guardará sin logo.';
+}
+async function saveStation(station,logoData=''){
+  const generation=frameGeneration;let logoNormalized=null,logoWarningText='';
   if(config.mode==='demo'){demo.slots['slot-'+currentSlot]={id:crypto.randomUUID(),kind:'station',title:station.title,artist:'Radio en directo',url:station.url};for(const [id,job]of Object.entries(demo.jobs))if(job.slot===currentSlot)delete demo.jobs[id];saveDemo();state=demo;}
-  else{const response=await api('/stations',{method:'POST',body:JSON.stringify({slot:currentSlot,...station})});logoNormalized=response.logo_normalized;if(generation!==frameGeneration)return;await refresh(generation);}
+  else{const payload={slot:currentSlot,...station};if(logoData)payload.logo_data=logoData;const response=await api('/stations',{method:'POST',body:JSON.stringify(payload)});logoNormalized=response.logo_normalized;logoWarningText=response.logo_warning||'';if(generation!==frameGeneration)return;await refresh(generation);}
   if(generation!==frameGeneration)return;
-  $('picker').close();render();toast(config.mode==='demo'?'Emisora de ejemplo guardada en este navegador.':logoNormalized===false?'Emisora guardada; no se pudo normalizar el logo.':'Emisora guardada.');
+  const logoFailed=config.mode==='real'&&logoNormalized===false;
+  $('picker').close();render();toast(config.mode==='demo'?'Emisora de ejemplo guardada en este navegador.':logoFailed?`Emisora guardada. ${logoWarningText||'No se pudo normalizar el logo.'}`:'Emisora guardada.');
+  pendingStation=null;pendingLogoData='';
 }
 $('radio-form').onsubmit=async event=>{
   event.preventDefault();const generation=frameGeneration,name=$('radio-query').value.trim(),country=$('radio-country').value.trim();
@@ -226,15 +246,36 @@ $('radio-form').onsubmit=async event=>{
     for(const station of results){
       const button=document.createElement('button');button.type='button';button.className='result';
       button.innerHTML=`${station.favicon?`<img class="result-image" alt="" src="${esc(station.favicon)}" loading="lazy">`:'<span class="result-image" aria-hidden="true"></span>'}<span class="result-info"><strong>${esc(station.name)}</strong><small>${esc(station.country||'País desconocido')}${station.codec?' · '+esc(station.codec):''}${station.bitrate?' · '+esc(station.bitrate)+' kbps':''}</small></span><span class="result-add" aria-hidden="true">+</span>`;
-      button.onclick=async()=>{button.disabled=true;try{await saveStation({title:station.name,url:station.url,stationuuid:station.stationuuid,country:station.country,homepage:station.homepage,favicon:station.favicon,codec:station.codec,bitrate:station.bitrate});}catch(error){showError('search-error',error.message);button.disabled=false;}};
+      button.onclick=()=>showStationLogoPanel({title:station.name,url:station.url,stationuuid:station.stationuuid,country:station.country,homepage:station.homepage,favicon:station.favicon,codec:station.codec,bitrate:station.bitrate});
       $('results').append(button);
     }
   }catch(error){if(generation===frameGeneration&&error.name!=='AbortError')showError('search-error',error.message);}
   finally{if(generation===frameGeneration){$('radio-search-button').disabled=false;$('search-status').hidden=true;}}
 };
 $('radio-manual-save').onclick=async()=>{
-  try{const title=$('radio-name').value.trim(),url=$('radio-url').value.trim();if(!title||!url)throw new Error('Indica el nombre y la dirección del stream.');if(new URL(url).protocol!=='https:')throw new Error('Utiliza un enlace de streaming HTTPS.');await saveStation({title,url});}
+  try{const title=$('radio-name').value.trim(),url=$('radio-url').value.trim();if(!title||!url)throw new Error('Indica el nombre y la dirección del stream.');if(new URL(url).protocol!=='https:')throw new Error('Utiliza un enlace de streaming HTTPS.');showStationLogoPanel({title,url});}
   catch(error){showError('search-error',error.message);}
+};
+$('station-logo-pick').onclick=()=>$('station-logo-file').click();
+$('station-logo-file').onchange=()=>{
+  const file=$('station-logo-file').files?.[0];if(!file)return;
+  if(!['image/png','image/jpeg','image/webp','image/gif'].includes(file.type)){showError('station-logo-error','Elige una imagen PNG, JPEG, WebP o GIF.');$('station-logo-file').value='';return;}
+  if(file.size>2*1024*1024){showError('station-logo-error','La imagen debe ocupar como máximo 2 MiB.');$('station-logo-file').value='';return;}
+  const reader=new FileReader();reader.onload=()=>{
+    if(typeof reader.result!=='string'){showError('station-logo-error','No se pudo leer la imagen.');return;}
+    pendingLogoData=reader.result;$('station-logo-preview').src=reader.result;$('station-logo-preview').hidden=false;$('station-logo-placeholder').hidden=true;
+    $('station-logo-caption').textContent=`Logo propio: ${file.name}. Se ajustará automáticamente sin recortar el contenido.`;
+    $('station-logo-reset').textContent=pendingStation?.favicon?'Usar el logo del directorio':'Quitar imagen propia';$('station-logo-reset').hidden=false;showError('station-logo-error','');
+  };reader.onerror=()=>showError('station-logo-error','No se pudo leer la imagen.');reader.readAsDataURL(file);
+};
+$('station-logo-reset').onclick=restoreStationLogoDirectory;
+$('station-logo-back').onclick=()=>{$('station-logo-panel').hidden=true;$('radio-form').hidden=false;$('results').hidden=false;pendingStation=null;pendingLogoData='';};
+$('station-logo-save').onclick=async()=>{
+  if(!pendingStation)return;
+  const button=$('station-logo-save');button.disabled=true;$('station-logo-status').textContent='Guardando emisora y preparando el logo…';$('station-logo-status').hidden=false;showError('station-logo-error','');
+  try{await saveStation(pendingStation,pendingLogoData);}
+  catch(error){showError('station-logo-error',error.message);}
+  finally{button.disabled=false;$('station-logo-status').hidden=true;}
 };
 $('slots').onclick=async event=>{
   const button=event.target.closest('button[data-action]');if(!button)return;const generation=frameGeneration,i=Number(button.dataset.slot),action=button.dataset.action,job=slotJob(i);

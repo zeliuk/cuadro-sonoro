@@ -26,6 +26,7 @@ class Station(BaseModel):
     country: str | None = Field(default=None, max_length=100)
     homepage: str | None = Field(default=None, max_length=1000)
     favicon: str | None = Field(default=None, max_length=1000)
+    logo_data: str | None = Field(default=None, max_length=2_800_000)
     codec: str | None = Field(default=None, max_length=40)
     bitrate: int | None = Field(default=None, ge=0, le=100000)
 
@@ -33,5 +34,6 @@ class Station(BaseModel):
 class StationSaved(BaseModel):
     ok: bool
     logo_normalized: bool | None = None
+    logo_warning: str | None = None
     deleted_objects: int = 0
     cleanup_pending: bool = False

@@ -100,3 +100,9 @@ El check de GitHub Actions fallaba en dos pruebas del importador porque las resp
 ### Normalización de logotipos al guardar emisoras — 30 de noviembre de 2026
 
 La selección de emisoras desde la web solicita al backend normalizar el `favicon`: descarga limitada y HTTPS con validación de destinos/redirecciones, decodificación con Pillow, encaje sin recortar en JPEG 480 × 480 y guardado en Firebase Storage por cuadro. RTDB publica la URL normalizada en `favicon` y `favicon_key` identifica el objeto para la limpieza. Si falla el logo o Storage no está configurado, se conserva la emisora y se informa que el original quedó como alternativa. Requiere desplegar API y web; aún no está publicado ni verificado con Firebase real o en la Waveshare.
+
+### Vista previa y logo propio de emisoras — 30 de noviembre de 2026
+
+Al elegir una emisora, la web permite revisar el favicon antes de guardarlo y sustituirlo por un archivo PNG, JPEG, WebP o GIF de hasta 2 MiB. El backend recorta márgenes transparentes o fondos exteriores uniformes, mantiene el contenido y genera JPEG 480 × 480. Los errores se explican sin exponer URLs y no impiden guardar la emisora.
+
+Comprobaciones locales: `python3 -m compileall -q backend`, `node --check web/app.js` y `git diff --check` pasaron. No se ejecutaron tests ni se accedió a Firebase; pendiente validar en móvil, con Storage real y en Waveshare. No desplegado.

@@ -2,7 +2,10 @@
 import ipaddress
 import io
 import socket
-from urllib.error import URLError
+import base64
+import re
+import time
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -43,37 +46,98 @@ class _SafeRedirect(HTTPRedirectHandler):
 
 
 def _download(url):
-    _validate_public_https_url(url)
     request = Request(url, headers={
         'User-Agent': 'CuadroSonoro/0.1 (station logo normalizer)',
         'Accept': 'image/*',
     })
+    for attempt in range(2):
+        try:
+            _validate_public_https_url(url)
+            with build_opener(_SafeRedirect()).open(request, timeout=12) as response:
+                _validate_public_https_url(response.geturl())
+                content_length = response.headers.get('Content-Length')
+                if content_length and content_length.isdigit() and int(content_length) > MAX_SOURCE_BYTES:
+                    raise StationLogoError('El logo supera el tamaño permitido')
+                chunks = bytearray()
+                while len(chunks) <= MAX_SOURCE_BYTES:
+                    chunk = response.read(min(32 * 1024, MAX_SOURCE_BYTES + 1 - len(chunks)))
+                    if not chunk:
+                        break
+                    chunks.extend(chunk)
+                if not chunks or len(chunks) > MAX_SOURCE_BYTES:
+                    raise StationLogoError('El logo está vacío o supera el tamaño permitido')
+                return bytes(chunks)
+        except StationLogoError as exc:
+            if attempt == 0 and str(exc) == 'No se pudo resolver el host del logo':
+                time.sleep(0.25)
+                continue
+            raise
+        except HTTPError as exc:
+            if attempt == 0 and (exc.code == 429 or 500 <= exc.code <= 599):
+                time.sleep(0.25)
+                continue
+            raise StationLogoError(f'El servidor del logo respondió HTTP {exc.code}') from None
+        except (OSError, URLError, TimeoutError, ValueError):
+            if attempt:
+                raise StationLogoError('No se pudo descargar el logo tras dos intentos') from None
+            time.sleep(0.25)
+
+
+def _uploaded_logo_data(data_uri):
+    match = re.fullmatch(r'data:image/(?:png|jpeg|webp|gif);base64,([A-Za-z0-9+/=]+)', data_uri or '')
+    if not match:
+        raise StationLogoError('El archivo debe ser PNG, JPEG, WebP o GIF')
     try:
-        with build_opener(_SafeRedirect()).open(request, timeout=12) as response:
-            _validate_public_https_url(response.geturl())
-            content_length = response.headers.get('Content-Length')
-            if content_length and content_length.isdigit() and int(content_length) > MAX_SOURCE_BYTES:
-                raise StationLogoError('El logo supera el tamaño permitido')
-            chunks = bytearray()
-            while len(chunks) <= MAX_SOURCE_BYTES:
-                chunk = response.read(min(32 * 1024, MAX_SOURCE_BYTES + 1 - len(chunks)))
-                if not chunk:
-                    break
-                chunks.extend(chunk)
-            if not chunks or len(chunks) > MAX_SOURCE_BYTES:
-                raise StationLogoError('El logo está vacío o supera el tamaño permitido')
-            return bytes(chunks)
-    except StationLogoError:
-        raise
-    except (OSError, URLError, TimeoutError, ValueError):
-        raise StationLogoError('No se pudo descargar el logo') from None
+        data = base64.b64decode(match.group(1), validate=True)
+    except ValueError:
+        raise StationLogoError('El archivo de logo no se pudo leer') from None
+    if not data or len(data) > MAX_SOURCE_BYTES:
+        raise StationLogoError('El logo está vacío o supera 2 MiB')
+    return data
 
 
-def normalize_station_logo(url):
+def _trim_background(image):
+    """Trim transparent or clearly uniform outer margins without cropping artwork."""
+    from PIL import Image, ImageChops, ImageStat
+
+    width, height = image.size
+    alpha = image.getchannel('A')
+    alpha_bbox = alpha.point(lambda value: 255 if value > 12 else 0).getbbox()
+    bbox = alpha_bbox
+    if bbox is None:
+        return image
+    if image.getextrema()[3] == (255, 255):
+        rgb = image.convert('RGB')
+        patch = max(1, min(width, height) // 24)
+        corners = [
+            rgb.crop((0, 0, patch, patch)),
+            rgb.crop((width - patch, 0, width, patch)),
+            rgb.crop((0, height - patch, patch, height)),
+            rgb.crop((width - patch, height - patch, width, height)),
+        ]
+        colors = [ImageStat.Stat(corner).mean for corner in corners]
+        background = [sum(color[channel] for color in colors) / len(colors) for channel in range(3)]
+        if max(max(color[channel] for color in colors) -
+               min(color[channel] for color in colors) for channel in range(3)) < 18:
+            reference = Image.new('RGB', rgb.size, tuple(round(value) for value in background))
+            difference = ImageChops.difference(rgb, reference).convert('L')
+            bbox = difference.point(lambda value: 255 if value > 20 else 0).getbbox()
+            if bbox is None:
+                return image
+    left, top, right, bottom = bbox
+    pad = max(2, round(max(right - left, bottom - top) * 0.045))
+    bbox = (max(0, left - pad), max(0, top - pad),
+            min(width, right + pad), min(height, bottom + pad))
+    if bbox == (0, 0, width, height):
+        return image
+    return image.crop(bbox)
+
+
+def normalize_station_logo(url=None, source_data=None):
     """Return a 480x480 JPEG with the logo fitted without cropping."""
     from PIL import Image, ImageOps
 
-    content = _download(url)
+    content = _uploaded_logo_data(source_data) if source_data else _download(url)
     try:
         with Image.open(io.BytesIO(content)) as source:
             width, height = source.size
@@ -82,12 +146,13 @@ def normalize_station_logo(url):
                 raise StationLogoError('Las dimensiones del logo superan el límite')
             source.seek(0)
             image = ImageOps.exif_transpose(source).convert('RGBA')
-            image.thumbnail((CANVAS_SIZE - 48, CANVAS_SIZE - 48), Image.Resampling.LANCZOS)
+            image = _trim_background(image)
+            image.thumbnail((CANVAS_SIZE - 40, CANVAS_SIZE - 40), Image.Resampling.LANCZOS)
             canvas = Image.new('RGBA', (CANVAS_SIZE, CANVAS_SIZE), BACKGROUND)
             canvas.alpha_composite(image, ((CANVAS_SIZE - image.width) // 2,
                                            (CANVAS_SIZE - image.height) // 2))
             output = io.BytesIO()
-            canvas.convert('RGB').save(output, format='JPEG', quality=88, optimize=True)
+            canvas.convert('RGB').save(output, format='JPEG', quality=90, optimize=True)
             return output.getvalue()
     except StationLogoError:
         raise
@@ -95,7 +160,7 @@ def normalize_station_logo(url):
         raise StationLogoError('El formato del logo no se pudo convertir') from None
 
 
-def store_station_logo(frame_key, station_id, source_url):
+def store_station_logo(frame_key, station_id, source_url=None, source_data=None):
     """Normalize a directory logo, upload it to Storage, and return its key/URL."""
     import os
     from firebase_admin import storage
@@ -103,14 +168,21 @@ def store_station_logo(frame_key, station_id, source_url):
     bucket_name = os.getenv('FIREBASE_STORAGE_BUCKET', '').strip()
     if not bucket_name:
         raise StationLogoError('Firebase Storage no está configurado')
-    data = normalize_station_logo(source_url)
+    data = normalize_station_logo(source_url, source_data)
     from .firebase_client import firebase
 
     bucket = storage.bucket(app=firebase())
     key = f'private/frames/{frame_key}/stations/{station_id}/favicon.jpg'
     blob = bucket.blob(key)
     blob.cache_control = 'public,max-age=31536000,immutable'
-    blob.upload_from_string(data, content_type='image/jpeg')
+    try:
+        blob.upload_from_string(data, content_type='image/jpeg')
+    except Exception:
+        try:
+            blob.delete()
+        except Exception:
+            pass
+        raise StationLogoError('No se pudo guardar el logo en Firebase Storage') from None
     url = (f'https://firebasestorage.googleapis.com/v0/b/{quote(bucket_name, safe="")}'
            f'/o/{quote(key, safe="")}?alt=media')
     return key, url

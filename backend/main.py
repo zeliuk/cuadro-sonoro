@@ -190,14 +190,19 @@ def station(body: Station, frame_key: str = Depends(identify_frame)):
     logo_key = None
     logo_url = body.favicon
     logo_normalized = None
-    if body.favicon:
+    logo_warning = None
+    if body.logo_data or body.favicon:
         try:
-            logo_key, logo_url = store_station_logo(frame_key, station_id, body.favicon)
+            logo_key, logo_url = store_station_logo(
+                frame_key, station_id,
+                source_url=None if body.logo_data else body.favicon,
+                source_data=body.logo_data,
+            )
             logo_normalized = True
         except Exception as exc:
             # Keep saving a valid station even when its optional logo is unavailable.
-            reason = str(exc) if isinstance(exc, StationLogoError) else 'fallo temporal del servicio de imágenes'
-            logger.warning('station_logo result=original_fallback reason=%s', reason)
+            logo_warning = str(exc) if isinstance(exc, StationLogoError) else 'No se pudo procesar el logo por un error temporal.'
+            logger.warning('station_logo result=original_fallback reason=%s', logo_warning)
             logo_normalized = False
 
     def add(state):
@@ -206,7 +211,7 @@ def station(body: Station, frame_key: str = Depends(identify_frame)):
         state['slots']['slot-' + str(body.slot)] = {
             'id': station_id, 'kind': 'station', 'title': body.title,
             'artist': 'Radio en directo', 'url': body.url,
-            **{key: value for key, value in body.model_dump(exclude={'slot', 'title', 'url', 'favicon'}).items() if value},
+            **{key: value for key, value in body.model_dump(exclude={'slot', 'title', 'url', 'favicon', 'logo_data'}).items() if value},
             **({'favicon': logo_url} if logo_url else {}),
             **({'favicon_key': logo_key} if logo_key else {}),
         }
@@ -223,9 +228,11 @@ def station(body: Station, frame_key: str = Depends(identify_frame)):
         raise
     try:
         cleanup = delete_orphaned_media(frame_key, store.read(frame_key))
-        return {'ok': True, 'logo_normalized': logo_normalized, **cleanup}
+        return {'ok': True, 'logo_normalized': logo_normalized,
+                'logo_warning': logo_warning, **cleanup}
     except Exception:
         return {'ok': True, 'logo_normalized': logo_normalized,
+                'logo_warning': logo_warning,
                 'deleted_objects': 0, 'cleanup_pending': True}
 
 

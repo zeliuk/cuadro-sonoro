@@ -149,7 +149,7 @@ Para reintentar manualmente, la interfaz vuelve a llamar a `/imports` con los da
 
 ## POST /stations
 
-Guarda una emisora en el hueco. Acepta URL manual o los metadatos de la selección de Radio Browser; no comprueba el contenido del stream. Si recibe `favicon` y Firebase Storage está configurado, el backend descarga el logo con validación HTTPS/destino público, límite de 2 MiB y hasta tres redirecciones; lo convierte a JPEG de 480 × 480 sin recortar el logo y publica esa copia en Storage. RTDB guarda la URL normalizada en `favicon` y su clave interna en `favicon_key`, que usa la limpieza de medios. Si no se puede normalizar o Storage no está configurado, la emisora se guarda igualmente con la URL original y la respuesta indica `logo_normalized: false`. Puede sustituir el registro anterior; después intenta eliminar medios sin referencias.
+Guarda una emisora en el hueco. Acepta URL manual o los metadatos de la selección de Radio Browser; no comprueba el contenido del stream. El campo opcional `logo_data` permite enviar una imagen propia como Data URL (`data:image/png;base64,...`, JPEG, WebP o GIF), con máximo 2 MiB decodificados. Si se envía, tiene prioridad sobre `favicon`. Si se recibe `favicon` y Firebase Storage está configurado, el backend descarga el logo con validación HTTPS/destino público, límite de 2 MiB y hasta tres redirecciones; un fallo de transporte temporal se reintenta una vez. La imagen se ajusta a JPEG 480 × 480, recortando márgenes transparentes o claramente uniformes sin cortar el logo. RTDB guarda la URL normalizada en `favicon` y su clave interna en `favicon_key`, que usa la limpieza de medios. Si no se puede normalizar, la emisora se guarda igualmente con el logo original cuando exista y la respuesta incluye `logo_normalized: false` y un `logo_warning` seguro, sin URL. Puede sustituir el registro anterior; después intenta eliminar medios sin referencias.
 
 | Campo JSON | Tipo | Restricción |
 |---|---|---|
@@ -157,6 +157,7 @@ Guarda una emisora en el hueco. Acepta URL manual o los metadatos de la selecci�
 | `title` | string | Entre 1 y 100 caracteres. |
 | `url` | string | Máximo 1000 caracteres; HTTPS con hostname y sin usuario/contraseña. |
 | `stationuuid`, `country`, `homepage`, `favicon`, `codec` | string o null | Metadatos opcionales del directorio; `favicon` HTTPS, máximo 1000 caracteres. |
+| `logo_data` | string o null | Opcional; Data URL base64 PNG, JPEG, WebP o GIF, máximo 2 MiB decodificados (2 800 000 caracteres). Si existe, se procesa en lugar de `favicon`. |
 | `bitrate` | integer o null | Opcional, entre 0 y 100000. |
 
 Ejemplo sintético para comprobar el contrato en **desarrollo local**; el enlace no es una emisora funcional:
@@ -168,7 +169,7 @@ curl -sS "$API_BASE/stations" \
   -d '{"slot":2,"title":"Radio de prueba local","url":"https://example.org/stream.mp3"}'
 ```
 
-200: `{"ok":true,"logo_normalized":null}` cuando no se envió favicon; `logo_normalized` es `true` si se publicó el JPEG normalizado y `false` si se guardó la emisora con el favicon original. Puede incluir `cleanup_pending`. 409 si el cuadro tiene una importación activa. 422 si no cumple las restricciones. El backend no obtiene ni prueba la URL de streaming; aceptar su forma no acredita reproducción. La descarga opcional del logo solo obtiene una imagen HTTPS pública; un fallo no impide guardar la emisora. La compatibilidad real del stream aún debe validarse.
+200: `{"ok":true,"logo_normalized":true,"logo_warning":null,"deleted_objects":0,"cleanup_pending":false}`. Sin logo recibido, `logo_normalized` y `logo_warning` son `null`; si falla, `logo_normalized` es `false` y `logo_warning` explica el motivo sin incluir URLs. Puede incluir medios eliminados/pendientes de limpieza. 409 si el cuadro tiene una importación activa. 422 si no cumple las restricciones. El backend no obtiene ni prueba la URL de streaming; aceptar su forma no acredita reproducción. La descarga opcional del logo solo obtiene una imagen HTTPS pública; un fallo no impide guardar la emisora. La compatibilidad real del stream aún debe validarse.
 
 ## DELETE /slots/{slot}
 

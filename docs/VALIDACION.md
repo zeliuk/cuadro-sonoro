@@ -708,3 +708,9 @@ La v0.4.6 incluye este cambio junto con el doble framebuffer antidesgarro y el m
 Al seleccionar una emisora de Radio Browser, la web envía su `favicon` a `POST /stations`. El backend descarga solo ese recurso de imagen (nunca la URL del stream), valida HTTPS y destinos públicos también en redirecciones, limita descarga a 2 MiB y dimensiones a 4096 por lado y 4 194 304 píxeles, normaliza el primer fotograma a JPEG 480 × 480 sin recortar y lo publica en Storage. RTDB conserva la URL pública normalizada en `favicon` y `favicon_key` para que la limpieza retire el objeto al reemplazar la selección. Ante fallo de imagen/Storage guarda la emisora con el favicon de origen y devuelve `logo_normalized: false`; la web lo comunica. `favicon` ausente devuelve `null`. Se agregó el modelo de respuesta OpenAPI y se actualizaron guías API, web y API paso a paso.
 
 Verificación local: `python3 -m compileall -q backend`, `node --check web/app.js` y `git diff --check` pasaron. No se ejecutaron tests ni se usaron Firebase/URL externas; no se desplegó la API ni los estáticos. Pendiente probar descarga, normalización, limpieza y selección real con Storage y Waveshare. Para producción deben desplegarse ambos componentes.
+
+### Vista previa y logo propio de emisoras — 30 de noviembre de 2026
+
+Al elegir una emisora, la web permite revisar el favicon antes de guardarlo y sustituirlo por un archivo PNG, JPEG, WebP o GIF de hasta 2 MiB. El backend recorta márgenes transparentes o fondos exteriores uniformes, mantiene el contenido y genera JPEG 480 × 480. Los errores se explican sin exponer URLs y no impiden guardar la emisora.
+
+Comprobaciones locales: `python3 -m compileall -q backend`, `node --check web/app.js` y `git diff --check` pasaron. No se ejecutaron tests ni se accedió a Firebase; pendiente validar en móvil, con Storage real y en Waveshare. No desplegado.
