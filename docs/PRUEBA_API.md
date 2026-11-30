@@ -50,6 +50,8 @@ Al acabar, `unset FRAME_ID` en la segunda terminal y `Ctrl+C` en la primera. El 
 
 Con la API local en marcha y sin Firebase, abre un enlace de cuadro de prueba y busca una emisora desde la pestaña «Emisora». La búsqueda real requiere conexión a Radio Browser; selecciona un resultado para guardarlo y usa «Escuchar aquí» para comprobar la escucha en ese navegador. La lista del directorio y el filtro de estaciones marcadas como caídas no garantizan que el stream siga disponible o sea compatible. La prueba del navegador tampoco acredita compatibilidad con ESP32.
 
+Al guardar desde Radio Browser, `POST /stations` intenta descargar el `favicon`, convertirlo a JPEG cuadrado de 480 × 480 y guardarlo en Firebase Storage. La normalización requiere Firebase Storage configurado y un logo HTTPS público; sin Storage o ante un fallo, la emisora se guarda igualmente con el enlace original y la respuesta incluye `logo_normalized: false`. En la web local, el aviso indica si no se pudo normalizar. Esta fase no prueba las credenciales ni el bucket real; para la prueba en la placa, verifica que `favicon` en RTDB apunta al JPEG de Firebase y que el logo se muestra.
+
 También se puede comprobar el endpoint:
 
 ```bash

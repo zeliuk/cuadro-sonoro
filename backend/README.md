@@ -38,7 +38,7 @@ En otra terminal:
 curl -sS http://127.0.0.1:8000/health
 ```
 
-Sin Firebase se espera `{"ok":true,"storage_configured":false,"durable_state":false}`. Las banderas no prueban conectividad. La búsqueda de emisoras usa Radio Browser y requiere salida HTTPS a Internet; si el proveedor no responde, `POST /stations/search` devuelve 502. La API no prueba ni descarga las URL de stream.
+Sin Firebase se espera `{"ok":true,"storage_configured":false,"durable_state":false}`. Las banderas no prueban conectividad. La búsqueda de emisoras usa Radio Browser y requiere salida HTTPS a Internet; si el proveedor no responde, `POST /stations/search` devuelve 502. La API no prueba ni descarga las URL de stream. Al guardar una emisora, `POST /stations` intenta normalizar su `favicon` en Firebase Storage a JPEG 480 × 480; esta descarga opcional exige salida HTTPS y Storage configurado. Si falla, conserva el favicon original y guarda la emisora igualmente.
 
 El identificador Bearer debe tener entre 1 y 128 caracteres ASCII: letras, números, guion o guion bajo; no se compara con ningún registro. Cualquier persona que conozca un identificador puede leer o cambiar los datos de su ámbito mediante la API. Sin Storage configurado, la importación devuelve 503.
 

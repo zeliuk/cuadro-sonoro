@@ -210,11 +210,11 @@ function startDemo(result,slot){
   saveDemo();render();
 }
 async function saveStation(station){
-  const generation=frameGeneration;
+  const generation=frameGeneration;let logoNormalized=null;
   if(config.mode==='demo'){demo.slots['slot-'+currentSlot]={id:crypto.randomUUID(),kind:'station',title:station.title,artist:'Radio en directo',url:station.url};for(const [id,job]of Object.entries(demo.jobs))if(job.slot===currentSlot)delete demo.jobs[id];saveDemo();state=demo;}
-  else{await api('/stations',{method:'POST',body:JSON.stringify({slot:currentSlot,...station})});if(generation!==frameGeneration)return;await refresh(generation);}
+  else{const response=await api('/stations',{method:'POST',body:JSON.stringify({slot:currentSlot,...station})});logoNormalized=response.logo_normalized;if(generation!==frameGeneration)return;await refresh(generation);}
   if(generation!==frameGeneration)return;
-  $('picker').close();render();toast(config.mode==='demo'?'Emisora de ejemplo guardada en este navegador.':'Emisora guardada.');
+  $('picker').close();render();toast(config.mode==='demo'?'Emisora de ejemplo guardada en este navegador.':logoNormalized===false?'Emisora guardada; no se pudo normalizar el logo.':'Emisora guardada.');
 }
 $('radio-form').onsubmit=async event=>{
   event.preventDefault();const generation=frameGeneration,name=$('radio-query').value.trim(),country=$('radio-country').value.trim();

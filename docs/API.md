@@ -149,14 +149,14 @@ Para reintentar manualmente, la interfaz vuelve a llamar a `/imports` con los da
 
 ## POST /stations
 
-Guarda una emisora en el hueco. Acepta URL manual o los metadatos de la selección de Radio Browser; no comprueba el contenido del stream. Puede sustituir el registro anterior; después intenta eliminar medios sin referencias.
+Guarda una emisora en el hueco. Acepta URL manual o los metadatos de la selección de Radio Browser; no comprueba el contenido del stream. Si recibe `favicon` y Firebase Storage está configurado, el backend descarga el logo con validación HTTPS/destino público, límite de 2 MiB y hasta tres redirecciones; lo convierte a JPEG de 480 × 480 sin recortar el logo y publica esa copia en Storage. RTDB guarda la URL normalizada en `favicon` y su clave interna en `favicon_key`, que usa la limpieza de medios. Si no se puede normalizar o Storage no está configurado, la emisora se guarda igualmente con la URL original y la respuesta indica `logo_normalized: false`. Puede sustituir el registro anterior; después intenta eliminar medios sin referencias.
 
 | Campo JSON | Tipo | Restricción |
 |---|---|---|
 | `slot` | integer | 0, 1 o 2. |
 | `title` | string | Entre 1 y 100 caracteres. |
 | `url` | string | Máximo 1000 caracteres; HTTPS con hostname y sin usuario/contraseña. |
-| `stationuuid`, `country`, `homepage`, `favicon`, `codec` | string o null | Metadatos opcionales del directorio; límites definidos en OpenAPI. |
+| `stationuuid`, `country`, `homepage`, `favicon`, `codec` | string o null | Metadatos opcionales del directorio; `favicon` HTTPS, máximo 1000 caracteres. |
 | `bitrate` | integer o null | Opcional, entre 0 y 100000. |
 
 Ejemplo sintético para comprobar el contrato en **desarrollo local**; el enlace no es una emisora funcional:
@@ -168,7 +168,7 @@ curl -sS "$API_BASE/stations" \
   -d '{"slot":2,"title":"Radio de prueba local","url":"https://example.org/stream.mp3"}'
 ```
 
-200: `{"ok":true}`. 409 si el cuadro tiene una importación activa. 422 si no cumple las restricciones. El backend no obtiene esta URL; aceptar su forma no acredita reproducción. La selección de Radio Browser conserva también los metadatos descritos arriba; la compatibilidad real aún debe validarse.
+200: `{"ok":true,"logo_normalized":null}` cuando no se envió favicon; `logo_normalized` es `true` si se publicó el JPEG normalizado y `false` si se guardó la emisora con el favicon original. Puede incluir `cleanup_pending`. 409 si el cuadro tiene una importación activa. 422 si no cumple las restricciones. El backend no obtiene ni prueba la URL de streaming; aceptar su forma no acredita reproducción. La descarga opcional del logo solo obtiene una imagen HTTPS pública; un fallo no impide guardar la emisora. La compatibilidad real del stream aún debe validarse.
 
 ## DELETE /slots/{slot}
 

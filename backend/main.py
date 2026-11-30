@@ -5,6 +5,7 @@ import time
 import json
 import re
 import threading
+import logging
 from urllib.parse import quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
@@ -16,7 +17,8 @@ from .config import ACTIVE, MAX_DURATION
 from .identity import frame_key_for
 from .lifecycle import lifespan
 from .media import delete_orphaned_media
-from .models import Import, Search, Station, StationSearch
+from .models import Import, Search, Station, StationSaved, StationSearch
+from .station_media import StationLogoError, store_station_logo
 from .state import store
 
 
@@ -33,6 +35,7 @@ security = HTTPBearer(auto_error=False, description='Identificador público del 
 search_lock = threading.Lock()
 import_lock = threading.Lock()
 last_import_at = 0.0
+logger = logging.getLogger('uvicorn.error')
 
 
 def identify_frame(credentials: HTTPAuthorizationCredentials | None = Depends(security)):
@@ -175,26 +178,55 @@ def cancel(job_id: str, frame_key: str = Depends(identify_frame)):
     return {'ok': True}
 
 
-@app.post('/stations', responses={401: {'description': 'Identificador ausente o no válido.'}, 409: {'description': 'El cuadro ya tiene una importación activa.'}})
+@app.post('/stations', response_model=StationSaved, responses={401: {'description': 'Identificador ausente o no válido.'}, 409: {'description': 'El cuadro ya tiene una importación activa.'}})
 def station(body: Station, frame_key: str = Depends(identify_frame)):
     parsed = urlparse(body.url)
-    # Backend never fetches this URL: prevents a generic SSRF/download endpoint.
+    # Never fetch the stream URL; only the separate favicon has bounded image processing.
     if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password:
         raise HTTPException(422, 'Utiliza una URL HTTPS directa de streaming.')
+    if any(job.get('status') in ACTIVE for job in store.read(frame_key)['jobs'].values()):
+        raise HTTPException(409, 'Este cuadro tiene una importación en curso.')
+    station_id = secrets.token_hex(12)
+    logo_key = None
+    logo_url = body.favicon
+    logo_normalized = None
+    if body.favicon:
+        try:
+            logo_key, logo_url = store_station_logo(frame_key, station_id, body.favicon)
+            logo_normalized = True
+        except Exception as exc:
+            # Keep saving a valid station even when its optional logo is unavailable.
+            reason = str(exc) if isinstance(exc, StationLogoError) else 'fallo temporal del servicio de imágenes'
+            logger.warning('station_logo result=original_fallback reason=%s', reason)
+            logo_normalized = False
+
     def add(state):
         if any(j['status'] in ACTIVE for j in state['jobs'].values()):
             raise HTTPException(409, 'Este cuadro tiene una importación en curso.')
         state['slots']['slot-' + str(body.slot)] = {
-            'id': secrets.token_hex(12), 'kind': 'station', 'title': body.title,
+            'id': station_id, 'kind': 'station', 'title': body.title,
             'artist': 'Radio en directo', 'url': body.url,
-            **{key: value for key, value in body.model_dump(exclude={'slot', 'title', 'url'}).items() if value},
+            **{key: value for key, value in body.model_dump(exclude={'slot', 'title', 'url', 'favicon'}).items() if value},
+            **({'favicon': logo_url} if logo_url else {}),
+            **({'favicon_key': logo_key} if logo_key else {}),
         }
-    store.mutate(frame_key, add)
+    try:
+        store.mutate(frame_key, add)
+    except Exception:
+        if logo_key:
+            try:
+                from firebase_admin import storage
+                from .firebase_client import firebase
+                storage.bucket(app=firebase()).blob(logo_key).delete()
+            except Exception:
+                logger.warning('station_logo result=orphan_cleanup_pending')
+        raise
     try:
         cleanup = delete_orphaned_media(frame_key, store.read(frame_key))
-        return {'ok': True, **cleanup}
+        return {'ok': True, 'logo_normalized': logo_normalized, **cleanup}
     except Exception:
-        return {'ok': True, 'deleted_objects': 0, 'cleanup_pending': True}
+        return {'ok': True, 'logo_normalized': logo_normalized,
+                'deleted_objects': 0, 'cleanup_pending': True}
 
 
 @app.delete('/slots/{slot}', responses={401: {'description': 'Identificador ausente o no válido.'}})

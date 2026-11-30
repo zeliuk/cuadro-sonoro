@@ -15,7 +15,7 @@ def delete_orphaned_media(frame_key, state, bucket=None):
     referenced = {
         track.get(key)
         for track in state.get('slots', {}).values()
-        for key in ('audio_key', 'image_key')
+        for key in ('audio_key', 'image_key', 'favicon_key')
         if track.get(key)
     }
     active_jobs = {job_id for job_id, job in state.get('jobs', {}).items() if job.get('status') in ACTIVE}

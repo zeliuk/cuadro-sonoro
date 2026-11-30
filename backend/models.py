@@ -28,3 +28,10 @@ class Station(BaseModel):
     favicon: str | None = Field(default=None, max_length=1000)
     codec: str | None = Field(default=None, max_length=40)
     bitrate: int | None = Field(default=None, ge=0, le=100000)
+
+
+class StationSaved(BaseModel):
+    ok: bool
+    logo_normalized: bool | None = None
+    deleted_objects: int = 0
+    cleanup_pending: bool = False

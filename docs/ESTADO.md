@@ -96,3 +96,7 @@ Por instrucción de Carlos, se elimina la integración activa Apify y se sustitu
 ## Corrección del check de importación en CI — 17 de noviembre de 2026
 
 El check de GitHub Actions fallaba en dos pruebas del importador porque las respuestas simuladas usaban `audio.example`, pero la importación también valida el destino DNS de cada URL para bloquear redes privadas. Las pruebas simulan esa validación de red al ejercitar el flujo de importación; las pruebas específicas del validador conservan la comprobación de direcciones públicas y rechazan direcciones privadas/locales. Un log posterior mostró otro límite externo no simulado: `_download_cover` intentaba descargar miniaturas reales de YouTube en esos dos casos. Las pruebas ahora sustituyen esa función por una portada ficticia ya preparada. No cambia el importador de producción.
+
+### Normalización de logotipos al guardar emisoras — 30 de noviembre de 2026
+
+La selección de emisoras desde la web solicita al backend normalizar el `favicon`: descarga limitada y HTTPS con validación de destinos/redirecciones, decodificación con Pillow, encaje sin recortar en JPEG 480 × 480 y guardado en Firebase Storage por cuadro. RTDB publica la URL normalizada en `favicon` y `favicon_key` identifica el objeto para la limpieza. Si falla el logo o Storage no está configurado, se conserva la emisora y se informa que el original quedó como alternativa. Requiere desplegar API y web; aún no está publicado ni verificado con Firebase real o en la Waveshare.
