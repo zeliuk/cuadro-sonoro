@@ -1434,6 +1434,7 @@ void button_task(void* expander_arg) {
     ButtonDebouncer pwr{};
     TickType_t boot_pressed_at = 0;
     bool boot_qr_shown = false;
+    bool boot_pressed_while_qr = false;
     while (true) {
         if (xEventGroupGetBits(g_events) & WIFI_READY) {
             const TickType_t now = xTaskGetTickCount();
@@ -1448,18 +1449,21 @@ void button_task(void* expander_arg) {
             if (boot_edge && boot.stable) {
                 boot_pressed_at = now;
                 boot_qr_shown = false;
+                boot_pressed_while_qr = qr_visible;
             }
-            if (boot.stable && !boot_qr_shown && now - boot_pressed_at >= BOOT_QR_HOLD_TIME) {
+            if (boot.stable && !boot_qr_shown && !boot_pressed_while_qr &&
+                now - boot_pressed_at >= BOOT_QR_HOLD_TIME) {
                 show_music_qr();
                 boot_qr_shown = true;
             }
             if (boot_edge && !boot.stable) {
-                if (!boot_qr_shown && !qr_visible) {
+                if (!boot_qr_shown) {
                     if (xEventGroupGetBits(g_events) & SLOTS_READY) request_slot_playback(0);
                 }
                 boot_qr_shown = false;
+                boot_pressed_while_qr = false;
             }
-            if (pwr_edge && pwr.stable && !qr_visible && !music_qr_visible()) {
+            if (pwr_edge && pwr.stable) {
                 if (xEventGroupGetBits(g_events) & SLOTS_READY) request_slot_playback(1);
             }
         }

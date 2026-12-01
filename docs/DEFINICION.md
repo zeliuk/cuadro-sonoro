@@ -63,11 +63,16 @@ Cada hueco representa una única canción o emisora. No se incluyen listas de re
 | Pulsación corta en el hueco activo | Detiene la reproducción y vuelve a la imagen decorativa. |
 | Pulsación corta en un hueco vacío | Muestra el QR musical sin iniciar sonido; si ya suena otro hueco, conserva su audio. |
 | Mantener botón 1 durante 2 segundos | Muestra durante 20 segundos el QR de la web musical, sin interrumpir el audio. |
+| Pulsación corta en cualquier hueco mientras se muestra el QR temporal | Cierra el QR y ejecuta la acción normal del hueco pulsado; si tiene una selección, muestra su pantalla y actúa sobre su reproducción. |
 | Mantener botones 2 y 3 juntos durante 5 segundos | Completa una cuenta atrás y restablece únicamente la Wi-Fi; después abre el asistente local. |
 | Soltar cualquiera de los botones 2 o 3 antes de completar la cuenta atrás | Cancela el restablecimiento. |
 | Girar la rueda | Ajusta únicamente el volumen del cuadro. No requiere pulsación ni tiene funciones adicionales. |
 
 El QR musical se genera en el dispositivo a partir de su identificador estable; no se descarga desde Firebase ni cambia el identificador. Mantener el botón 1 para mostrarlo no inicia, cambia ni detiene el audio. Tras 20 segundos, la pantalla vuelve a lo que corresponda al estado actual: carátula o logo durante la reproducción, imagen decorativa en reposo.
+
+Mientras el QR temporal está visible, una pulsación corta en un botón de selección cierra esa vista y aplica la acción habitual del hueco correspondiente. La expiración automática de 20 segundos se conserva si no hay pulsaciones. Si el hueco elegido está vacío, se mantiene el comportamiento definido para los huecos vacíos: mostrar QR; si los tres huecos están vacíos, este permanece visible. Si el QR ya está en pantalla, una pulsación corta de botón 1 se interpreta como selección del hueco 1; para volver a abrir el QR se mantiene ese botón durante 2 segundos cuando el QR no está visible.
+
+La pantalla del QR musical centra vertical y horizontalmente el QR junto con «Escanea para elegir tu música». No muestra un rótulo adicional «QR del cuadro».
 
 Al arrancar o reiniciar, el cuadro muestra la imagen decorativa y permanece en silencio hasta que se pulsa un hueco. No selecciona automáticamente una canción publicada. Si los tres huecos están vacíos y se pulsa uno, muestra únicamente el QR musical de forma persistente; si hay contenido parcial y se pulsa un hueco vacío, muestra el QR durante 20 segundos y después vuelve a la vista anterior. Mantener el botón 1 también muestra el QR durante 20 segundos. Mostrar el QR nunca inicia ni detiene audio.
 

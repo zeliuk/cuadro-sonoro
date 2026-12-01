@@ -40,7 +40,8 @@ private:
     void beginScreen();
     void loadScreen();
     void createFirebaseAudioOverlay(bool loading, const std::string& status);
-    int addQr(lv_obj_t* parent, const std::string& payload, int max_size, int x, int y);
+    lv_obj_t* addQr(lv_obj_t* parent, const std::string& payload, int max_size, int x, int y,
+                    bool center_horizontally = false, int* actual_size = nullptr);
     lv_obj_t* pending_screen_ = nullptr;
     lv_obj_t* content_ = nullptr;
     lv_obj_t* qr_layer_ = nullptr;

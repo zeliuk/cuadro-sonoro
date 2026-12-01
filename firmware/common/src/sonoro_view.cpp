@@ -58,7 +58,8 @@ void View::loadScreen() {
     content_ = nullptr;
 }
 
-int View::addQr(lv_obj_t* parent, const std::string& payload, int max_size, int x, int y) {
+lv_obj_t* View::addQr(lv_obj_t* parent, const std::string& payload, int max_size, int x, int y,
+                      bool center_horizontally, int* actual_size_out) {
     const auto qr = qrcodegen::QrCode::encodeText(payload.c_str(), qrcodegen::QrCode::Ecc::MEDIUM);
     const int modules = qr.getSize();
     constexpr int quiet_zone = 4;
@@ -87,8 +88,9 @@ int View::addQr(lv_obj_t* parent, const std::string& payload, int max_size, int 
     qr_image_.data = qr_pixels_.data();
     auto* image = lv_image_create(parent);
     lv_image_set_src(image, &qr_image_);
-    lv_obj_set_pos(image, x, y);
-    return actual_size;
+    lv_obj_set_pos(image, center_horizontally ? (480 - actual_size) / 2 : x, y);
+    if (actual_size_out) *actual_size_out = actual_size;
+    return image;
 }
 
 void View::showIdle() {
@@ -160,12 +162,18 @@ void View::showQr(bool return_after_timeout) {
     lv_obj_set_style_bg_color(qr_layer_, lv_color_hex(0xeee5da), 0);
     lv_obj_set_style_bg_opa(qr_layer_, LV_OPA_COVER, 0);
 
-    const int actual_size = addQr(qr_layer_, qr_url_, 360, 60, 20);
-    const int start_y = 20;
-    make_label(qr_layer_, "Escanea para elegir tu música", title_font_,
-               lv_color_hex(0x272824), 24, start_y + actual_size + 16, 432, 32);
-    make_label(qr_layer_, "QR del cuadro", artist_font_,
-               lv_color_hex(0x777164), 24, start_y + actual_size + 52, 432, 24);
+    int actual_size = 0;
+    auto* qr_image = addQr(qr_layer_, qr_url_, 360, 0, 0, true, &actual_size);
+    constexpr int instruction_gap = 16;
+    constexpr int instruction_height = 32;
+    const int block_height = actual_size + instruction_gap + instruction_height;
+    const int start_y = (480 - block_height) / 2;
+    lv_obj_set_y(qr_image, start_y);
+    auto* instruction = make_label(qr_layer_, "Escanea para elegir tu música", title_font_,
+                                   lv_color_hex(0x272824), 24,
+                                   start_y + actual_size + instruction_gap, 432,
+                                   instruction_height);
+    lv_obj_set_style_text_align(instruction, LV_TEXT_ALIGN_CENTER, 0);
     loadScreen();
     if (return_after_timeout) {
         qr_timer_ = lv_timer_create([](lv_timer_t* timer) {

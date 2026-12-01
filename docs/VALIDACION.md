@@ -1,3 +1,11 @@
+## Pantalla QR musical: centrado y salida por pulsación — 1 de diciembre de 2026
+
+La vista compartida de firmware centra horizontalmente el QR según el tamaño real de la imagen generada y centra verticalmente el bloque formado por el QR y la instrucción «Escanea para elegir tu música»; elimina el rótulo «QR del cuadro». En el firmware, una pulsación corta de BOOT o PWR durante el QR ejecuta la selección del hueco correspondiente; si contiene una selección, su vista reemplaza el QR temporal. BOOT durante el QR ya visible se interpreta como selección al soltar, aunque se mantenga más de 2 segundos; BOOT conserva el gesto largo para abrir el QR cuando este no está visible. PWR actúa al pulsarlo. Los huecos vacíos conservan su comportamiento definido.
+
+Revisión estática del diff y `git diff --check` pasaron. No se abrió el simulador ni se probó esta revisión en una Waveshare; la composición visual y la transición desde el QR quedan pendientes de comprobar en placa. Carlos indica que ya comprobó la carga de emisoras y canciones en el dispositivo; esta modificación no vuelve a validar esa reproducción.
+
+La revisión previa se identificó como `0.4.28-qr-button-dismiss`. `source "$HOME/esp/esp-idf/export.sh" && cd firmware/esp32 && idf.py build` pasó con ESP-IDF 5.5.5. Se generó `firmware/esp32/build/cuadro_sonoro_diagnostic.bin`, de 0x2e8f00 bytes, con 81 % libre en la partición de aplicación. La compilación no valida pantalla, temporizador, lectura del QR ni botones en hardware. La revisión `0.4.30-qr-centered-dismiss` eliminó el rótulo redundante y compiló con ESP-IDF 5.5.5; binario 0x2e8ec0 bytes y 81 % libre. Carlos reportó primero que el QR seguía arriba: `start_y` se usaba solo en el texto. v0.4.31 aplicó `start_y` también a la imagen, pero la nueva foto muestra que consultar la altura del objeto LVGL no da la dimensión del código y deja el QR recortado. v0.4.32 obtiene explícitamente el tamaño generado por `addQr()` y lo usa para calcular una posición compartida del QR y la instrucción. Compiló con ESP-IDF 5.5.5: binario 0x2e8ee0 bytes, 81 % libre. Falta probar en pantalla física que el QR y la instrucción queden juntos, centrados y dentro del área visible.
+
 ## Inicio del firmware real de diagnóstico — 24 de noviembre de 2026
 
 ## ESP-IDF 5.5.5 configurado y firmware compilado — 25 de noviembre de 2026
