@@ -102,3 +102,14 @@ Solo si se prepara otro cuadro/slot de prueba autorizado, seguir estos pasos. El
 El reintento manual consiste en crear una tarea nueva con `/imports`; no existe `/retry`. Una interrupción del servicio durante descarga, preparación o subida se recupera desde cero hasta dos veces. Una cancelación persiste y no se reactiva tras reiniciar. La guía de backend incluye un recorrido reproducible en Docker con un trabajo sintético, sin credenciales ni servicios externos.
 
 Los resultados ejecutados, incluidos los límites que siguen pendientes, se registran en [VALIDACION.md](VALIDACION.md). Esta validación local no acredita un alojamiento externo, hardware ESP32 ni que una persona haya percibido el sonido.
+
+## D. Imagen de reposo
+
+La interfaz permite elegir la imagen desde un cuadro abierto con su enlace real; la demostración no realiza cargas. Para una prueba de integración, usa un cuadro de prueba autorizado y Firebase Storage configurado. No uses el identificador de un cuadro con contenido que quieras conservar.
+
+1. Abre `web/` desde el origen permitido por CORS con `#token=<id-de-prueba>` y elige «Imagen de reposo».
+2. Selecciona una imagen del móvil/ordenador, ajusta el zoom y guarda. La web envía el recorte; la API lo convierte a JPEG optimizado de 480 × 480, publica `home_image` y limpia la versión previa sin referencias.
+3. Consulta `GET /state`: debe incluir `home_image.image_key` y `home_image.image_url`. El objeto `image_key` debe ser JPEG y la miniatura debe aparecer en la web al recargar.
+4. Comprueba `DELETE /home-image` solo en ese cuadro de prueba. `home_image` debe volver a `null` y el cuadro conserva la imagen decorativa predefinida.
+
+La llamada modifica RTDB y Storage; no ejecutes esta sección con el cuadro real sin autorización. No prueba que el ESP32 muestre la imagen: esa integración de firmware aún no está implementada.

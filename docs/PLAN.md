@@ -14,7 +14,7 @@ Comprobación inicial completada en Docker local: búsqueda de YouTube, selecci�
 
 ## Fase 3 — Completar la configuración web
 
-Herramientas de desarrollo ya existentes: servidor local de `web/`, publicación Bonjour y QR ficticio. Se conservan para desarrollo/pruebas y no son el acceso de producción. Trabajo pendiente: publicar `web/` en el hosting HTTPS de Carlos y verificarlo; configurar y comprobar CORS desde el origen acordado en Render; completar QR/NFC físico; validar Radio Browser y streams en navegador/ESP32; completar procesamiento de imagen y limpieza segura incluyendo reproducciones activas; terminar demo publicable. No añadir control remoto del sonido. La interfaz y el acceso público no requieren que el móvil comparta Wi-Fi con el cuadro.
+Herramientas de desarrollo ya existentes: servidor local de `web/`, publicación Bonjour y QR ficticio. Se conservan para desarrollo/pruebas y no son el acceso de producción. El selector y el guardado/restauración de imagen decorativa se implementaron en web/API; faltan validación local, despliegue y carga de esa imagen desde firmware. Trabajo pendiente: publicar `web/` en el hosting HTTPS de Carlos y verificarlo; configurar y comprobar CORS desde el origen acordado en Render; completar QR/NFC físico; validar Radio Browser y streams en navegador/ESP32; completar procesamiento de imagen y limpieza segura incluyendo reproducciones activas; terminar demo publicable. No añadir control remoto del sonido. La interfaz y el acceso público no requieren que el móvil comparta Wi-Fi con el cuadro.
 
 ## Fase 4 — Hardware y firmware
 

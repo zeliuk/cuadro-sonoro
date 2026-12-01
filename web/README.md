@@ -1,5 +1,11 @@
 # Web
 
+## Imagen de reposo
+
+Desde el enlace real de un cuadro, usa «Imagen de reposo» en la barra de colección. El selector permite elegir PNG, JPEG, WebP, GIF o SVG de hasta 8 MiB desde el dispositivo, previsualizar y ajustar el zoom/encuadre, guardar o restaurar la imagen predefinida. El navegador manda el recorte al endpoint `POST /home-image`; el backend lo normaliza a JPEG 480 × 480 y lo guarda en Firebase Storage. La API publica `home_image` en RTDB y limpia el objeto anterior si ya no está referenciado. La demostración no guarda imágenes.
+
+Esta entrega muestra la imagen elegida en la configuración web; falta que el firmware la lea al arrancar y la use en reposo. Hace falta Storage configurado en la API. Una carga completada en UI requiere además desplegar API/reglas y hosting para llegar desde móvil.
+
 Desde la raíz del repo, con Python 3:
 
 ```bash

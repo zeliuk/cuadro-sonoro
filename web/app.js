@@ -47,10 +47,11 @@ if (initialFrameLink.present) {
 localStorage.setItem('sonoro-config', JSON.stringify({mode:config.mode,url:config.url}));
 let demo = load(localStorage, 'sonoro-demo', {slots:{},jobs:{}});
 for (const j of Object.values(demo.jobs)) if (['queued','downloading','processing','uploading'].includes(j.status)) Object.assign(j,{status:'error',message:'La demostración se interrumpió. Puedes reintentar.'});
-let state = config.mode === 'demo' ? demo : {slots:{},jobs:{}};
+let state = config.mode === 'demo' ? demo : {slots:{},jobs:{},home_image:null};
 let currentSlot = 0, searchController, searchVersion = 0, toastTimeout, pollingTimer = null, polling = false, lastPollError = false, frameGeneration = 0;
 let playingTrackId = null;
-let pendingStation=null,pendingLogoData='';
+let pendingStation=null,pendingLogoData='',pendingHomeImageData='';
+let pendingHomeImageSource=null;
 const apiControllers = new Set();
 const active = new Set(['queued','downloading','processing','uploading']);
 const demoTimers = new Map();
@@ -98,7 +99,7 @@ function resetFrameContext(closeSettings=true){
   pollingTimer=null;polling=false;lastPollError=false;
   searchController?.abort();searchController=null;searchVersion++;
   for(const controller of apiControllers)controller.abort();
-  apiControllers.clear();mediaCache.clear();state={slots:{},jobs:{}};currentSlot=0;
+  apiControllers.clear();mediaCache.clear();state={slots:{},jobs:{},home_image:null};currentSlot=0;
   if($('picker').open)$('picker').close();
   $('audio').pause();$('audio').removeAttribute('src');$('audio').load();playingTrackId=null;
 }
@@ -131,6 +132,10 @@ function render() {
   $('mode-button').disabled=config.mode==='real';
   $('access-error').textContent=accessMessage;$('access-error').hidden=!accessMessage;
   $('demo-note').hidden=!demoMode;
+  $('home-image-open').disabled=demoMode;
+  const homeImageUrl=safeImageUrl(state.home_image?.image_url);
+  $('home-image-current').hidden=!homeImageUrl;
+  if(homeImageUrl)$('home-image-thumb').src=homeImageUrl;
   $('picker-demo').hidden=!demoMode;
   $('count').textContent=String(Object.keys(state.slots||{}).length).padStart(2,'0')+' / 03 espacios ocupados';
   $('slots').innerHTML=[0,1,2].map(i=>{
@@ -307,11 +312,47 @@ $('slots').onclick=async event=>{
   }catch(error){if(generation===frameGeneration&&error.name!=='AbortError')toast(error.message||'No se pudo completar la acción.');}
 };
  $('audio').addEventListener('ended',()=>stopPlayback());
+$('home-image-open').onclick=()=>{
+  if(config.mode!=='real'){toast('Abre el enlace de un cuadro para guardar su imagen de reposo.');return;}
+  pendingHomeImageData='';
+  pendingHomeImageSource=null;$('home-image-zoom').value='100';$('home-image-zoom').disabled=true;$('home-image-zoom-label').textContent='100 %';
+  $('home-image-file').value='';$('home-image-preview').hidden=true;$('home-image-preview').removeAttribute('src');$('home-image-preview').style.transform='scale(1)';$('home-image-placeholder').hidden=false;
+  $('home-image-save').disabled=true;$('home-image-reset').hidden=!state.home_image;
+  showError('home-image-error','');$('home-image-status').hidden=true;$('home-image-dialog').showModal();
+};
+$('home-image-pick').onclick=()=>$('home-image-file').click();
+$('home-image-file').onchange=()=>{
+  const file=$('home-image-file').files?.[0];if(!file)return;
+  if(!file.type.startsWith('image/')){showError('home-image-error','Elige un archivo de imagen compatible con este navegador.');return;}
+  if(file.size>8*1024*1024){showError('home-image-error','La imagen debe ocupar como máximo 8 MiB.');return;}
+  const reader=new FileReader();reader.onload=()=>{
+    if(typeof reader.result!=='string'){showError('home-image-error','No se pudo leer la imagen.');return;}
+    pendingHomeImageData=file.name.toLowerCase().endsWith('.svg')?reader.result.replace(/^data:[^;,]*;base64,/,'data:image/svg+xml;base64,'):reader.result;
+    const source=new Image();source.onload=()=>{pendingHomeImageSource=source;$('home-image-preview').src=reader.result;$('home-image-preview').hidden=false;$('home-image-placeholder').hidden=true;$('home-image-save').disabled=false;$('home-image-zoom').disabled=false;showError('home-image-error','');};source.onerror=()=>showError('home-image-error','El navegador no pudo abrir esta imagen.');source.src=reader.result;
+  };reader.onerror=()=>showError('home-image-error','No se pudo leer la imagen.');reader.readAsDataURL(file);
+};
+$('home-image-zoom').oninput=()=>{
+  const zoom=Number($('home-image-zoom').value)/100;$('home-image-zoom-label').textContent=$('home-image-zoom').value+' %';$('home-image-preview').style.transform=`scale(${zoom})`;
+};
+$('home-image-reset').onclick=async()=>{
+  const button=$('home-image-reset');button.disabled=true;
+  try{const result=await api('/home-image',{method:'DELETE'});state.home_image=null;render();$('home-image-dialog').close();toast(result.cleanup_pending?'Imagen predefinida restaurada; la limpieza sigue pendiente.':'Imagen predefinida restaurada.');}
+  catch(error){showError('home-image-error',error.message);}finally{button.disabled=false;}
+};
+$('home-image-save').onclick=async()=>{
+  if(!pendingHomeImageSource)return;const button=$('home-image-save');button.disabled=true;$('home-image-status').textContent='Optimizando y guardando en Firebase…';$('home-image-status').hidden=false;showError('home-image-error','');
+  try{
+    const source=pendingHomeImageSource,zoom=Number($('home-image-zoom').value)/100,crop=Math.min(source.naturalWidth,source.naturalHeight)/zoom;
+    const canvas=document.createElement('canvas');canvas.width=480;canvas.height=480;canvas.getContext('2d').drawImage(source,(source.naturalWidth-crop)/2,(source.naturalHeight-crop)/2,crop,crop,0,0,480,480);
+    const imageData=canvas.toDataURL('image/jpeg',0.9);const result=await api('/home-image',{method:'POST',body:JSON.stringify({image_data:imageData})});state.home_image=result.home_image;render();$('home-image-dialog').close();toast(result.cleanup_pending?'Imagen guardada; la limpieza anterior sigue pendiente.':'Imagen de reposo guardada.');pendingHomeImageData='';pendingHomeImageSource=null;
+  }
+  catch(error){showError('home-image-error',error.message);}finally{button.disabled=!pendingHomeImageData;$('home-image-status').hidden=true;}
+};
 $('mode-button').onclick=()=>{
   if(config.mode==='real')return;
   resetFrameContext();sessionStorage.removeItem('sonoro-token');config.token='';
   config.mode=config.mode==='demo'?'locked':'demo';
-  state=config.mode==='demo'?demo:{slots:{},jobs:{}};
+  state=config.mode==='demo'?demo:{slots:{},jobs:{},home_image:null};
   accessMessage=config.mode==='demo'?'':'Abre el enlace del cuadro para acceder a su colección.';
   localStorage.setItem('sonoro-config',JSON.stringify({mode:config.mode}));render();
 };

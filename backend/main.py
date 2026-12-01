@@ -17,7 +17,8 @@ from .config import ACTIVE, MAX_DURATION
 from .identity import frame_key_for
 from .lifecycle import lifespan
 from .media import delete_orphaned_media
-from .models import Import, Search, Station, StationSaved, StationSearch
+from .models import DecorativeImage, Import, Search, Station, StationSaved, StationSearch
+from .home_media import HomeImageError, HomeImageStorageError, store_home_image
 from .station_media import StationLogoError, store_station_logo
 from .state import store
 
@@ -161,6 +162,40 @@ def create_import(body: Import, frame_key: str = Depends(identify_frame)):
 @app.get('/state', responses={401: {'description': 'Identificador ausente o no válido.'}})
 def state(frame_key: str = Depends(identify_frame)):
     return store.ensure(frame_key)
+
+
+@app.post('/home-image', responses={401: {'description': 'Identificador ausente o no válido.'}, 422: {'description': 'Imagen no válida.'}, 503: {'description': 'Firebase Storage no está configurado.'}})
+def save_home_image(body: DecorativeImage, frame_key: str = Depends(identify_frame)):
+    try:
+        image_key, image_url = store_home_image(frame_key, body.image_data)
+    except HomeImageError as exc:
+        status = 503 if isinstance(exc, HomeImageStorageError) or 'Storage no está configurado' in str(exc) else 422
+        raise HTTPException(status, str(exc)) from None
+    try:
+        store.mutate(frame_key, lambda current: current.update(home_image={'image_key': image_key, 'image_url': image_url}))
+    except Exception:
+        try:
+            from firebase_admin import storage
+            from .firebase_client import firebase
+            storage.bucket(app=firebase()).blob(image_key).delete()
+        except Exception:
+            logger.warning('home_image result=orphan_cleanup_pending')
+        raise
+    try:
+        cleanup = delete_orphaned_media(frame_key, store.read(frame_key))
+    except Exception:
+        cleanup = {'deleted_objects': 0, 'cleanup_pending': True}
+    return {'ok': True, 'home_image': {'image_key': image_key, 'image_url': image_url}, **cleanup}
+
+
+@app.delete('/home-image', responses={401: {'description': 'Identificador ausente o no válido.'}})
+def delete_home_image(frame_key: str = Depends(identify_frame)):
+    store.mutate(frame_key, lambda current: current.pop('home_image', None))
+    try:
+        cleanup = delete_orphaned_media(frame_key, store.read(frame_key))
+    except Exception:
+        cleanup = {'deleted_objects': 0, 'cleanup_pending': True}
+    return {'ok': True, **cleanup}
 
 
 @app.post('/jobs/{job_id}/cancel', responses={401: {'description': 'Identificador ausente o no válido.'}, 404: {'description': 'Tarea no encontrada en este cuadro.'}})

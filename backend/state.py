@@ -29,6 +29,7 @@ class StateStore:
         data = data or {}
         data.setdefault('slots', {})
         data.setdefault('jobs', {})
+        data.setdefault('home_image', None)
         return data
 
     def read(self, frame_key):
@@ -47,7 +48,7 @@ class StateStore:
             reference = db.reference(f'frames/{frame_key}', app=firebase())
             return self._normalize(reference.transaction(lambda current: self._normalize(current)))
         with lock:
-            self.conn.execute('INSERT OR IGNORE INTO frame_states VALUES (?, ?)', (frame_key, json.dumps({'slots': {}, 'jobs': {}})))
+            self.conn.execute('INSERT OR IGNORE INTO frame_states VALUES (?, ?)', (frame_key, json.dumps({'slots': {}, 'jobs': {}, 'home_image': None})))
             self.conn.commit()
             return self.read(frame_key)
 

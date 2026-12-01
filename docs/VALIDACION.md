@@ -876,3 +876,9 @@ Verificación local: `env -u VIRTUAL_ENV -u PYTHONHOME -u PYTHONPATH bash -lc 's
 En v0.4.35 el spinner de audio adopta los mismos 32 × 32 px, anclaje inferior derecho, margen de 22 px y colores del loader de home. Se elimina el panel/texto durante la carga; los errores siguen usando su banda informativa. `idf.py build` completó con ESP-IDF 5.5.5; binario 0x2e8b90 bytes, 81 % de partición libre. `git diff --check` pasó. La similitud visual exacta aún requiere inspección del simulador/placa; no se cargó hardware.
 
 En v0.4.36, el fin `Completed` de un MP3 vuelve a la imagen decorativa. El cierre se coordina con la generación de reproducción y el bloqueo de selección para evitar que una finalización antigua oculte una nueva selección. Los streams de radio no usan este retorno; fallos y cancelaciones tampoco cuentan como finalización normal. `idf.py build` completó con ESP-IDF 5.5.5; binario 0x2e8c90 bytes, 81 % de partición libre. `git diff --check` pasó. Quedan la prueba física de fin de canción, cambio de slot cerca del final y permanencia de radio; no se ha cargado en hardware.
+
+## Imagen decorativa de reposo — 1 de diciembre de 2026
+
+Se implementó el selector en la web y API separada para guardar/restaurar la imagen. El procesamiento produce JPEG 480 × 480 con recorte centrado a partir del encuadre elegido en navegador; Storage guarda un objeto versionado por cuadro y la limpieza preserva referencias activas. La regla RTDB permite leer `home_image` sin abrir lecturas de `jobs` o listados.
+
+No se ejecutaron pruebas automatizadas ni verificaciones de sintaxis por instrucción de no ejecutar tests/verificaciones sin petición del usuario. No se llamó a Firebase/Render, no se desplegaron reglas o servicios y no se probó en navegador/móvil ni ESP32. Requiere revisión y validación integrada posterior; la pantalla del firmware todavía no carga esta imagen dinámica.

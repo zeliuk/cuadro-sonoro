@@ -6,6 +6,9 @@
       "$frame_key": {
         "slots": {
           ".read": true
+        },
+        "home_image": {
+          ".read": true
         }
       }
     }

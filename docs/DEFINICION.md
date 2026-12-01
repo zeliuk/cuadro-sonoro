@@ -177,9 +177,9 @@ La pantalla será a color, sin necesidad de función táctil ni vídeo en la pri
 
 ### Imagen decorativa
 
-1. La persona sube una imagen normal desde el móvil u ordenador.
+1. La persona sube una imagen normal desde el móvil u ordenador; esta configuración es independiente de canciones y emisoras.
 2. La web muestra una vista previa con la proporción real de pantalla y permite ajustar el encuadre.
-3. El backend valida el archivo, corrige orientación, aplica encuadre, adapta resolución y comprime.
+3. El backend valida el archivo, corrige orientación, aplica el encuadre elegido, adapta resolución y comprime.
 4. Se eliminan metadatos innecesarios, incluida ubicación GPS cuando exista.
 5. Se guarda la versión optimizada y se actualiza la configuración cuando esté lista.
 
@@ -191,7 +191,7 @@ La imagen anterior permanece hasta completar la nueva. Al terminar o detener el 
 
 El modelo de producto es seleccionar el cuadro con el identificador que aparece en el enlace. No hay roles de propietario e invitado ni inicio de sesión para el destinatario. Un identificador nuevo crea su registro; el mismo recupera la selección. El desarrollador puede fijar el identificador en QR/NFC, pero no necesita registrarlo en una allowlist.
 
-La decisión de Carlos es que la configuración musical publicada y los medios se pueden leer sin sesión para quien conozca sus URLs. RTDB permite GET solo en `frames/{sha256}/slots`; no permite leer el árbol de cuadros ni tareas. Storage permite GET de objetos por URL bajo `private/frames/{sha256}/`, pero no listar objetos. La API deriva la misma ruta SHA-256 del identificador y no comprueba una lista de autorización. Conocer o elegir un identificador permite cambiar su configuración mediante la API; SHA-256 separa rutas, no autoriza. Las credenciales administrativas permanecen solo en backend y herramientas privadas. No hay cuentas, contraseñas ni sesiones Firebase.
+La decisión de Carlos es que la configuración musical publicada y los medios se pueden leer sin sesión para quien conozca sus URLs. RTDB permite GET solo en `frames/{sha256}/slots` y `frames/{sha256}/home_image`; no permite leer el árbol de cuadros ni tareas. Storage permite GET de objetos por URL bajo `private/frames/{sha256}/`, pero no listar objetos. La API deriva la misma ruta SHA-256 del identificador y no comprueba una lista de autorización. Conocer o elegir un identificador permite cambiar su configuración mediante la API; SHA-256 separa rutas, no autoriza. Las credenciales administrativas permanecen solo en backend y herramientas privadas. No hay cuentas, contraseñas ni sesiones Firebase.
 
 Las credenciales administrativas, archivos de cuentas de servicio y claves privadas no se publican en GitHub, capturas, documentación de ejemplo o registros de diagnóstico. La contraseña doméstica se mantiene en el ESP32. Las reglas y una importación/reproducción se validaron en Firebase real con cambios manuales permitidos; el firmware de producto sigue pendiente. La prueba v0.3 de Wi-Fi/RTDB se validó en la placa, incluida la persistencia de la red tras reiniciar. La v0.4 descargó una portada JPEG, pero en la placa se vio con colores incorrectos. La v0.4.1 corrige el orden de bytes RGB565; está compilada y pendiente de verificación física. Esta prueba no incluye audio ni controles de producto.
 

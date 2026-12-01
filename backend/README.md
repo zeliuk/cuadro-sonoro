@@ -108,3 +108,7 @@ Las pruebas usan identificadores sintéticos y SQLite temporal, simulando descar
 Para una prueba real, usar recursos dedicados y completar el entorno según [CONFIGURACION.md](../docs/CONFIGURACION.md). Nativo: ruta absoluta de la cuenta de servicio en `GOOGLE_APPLICATION_CREDENTIALS`. Compose: archivo privado `secrets/firebase.json` y ruta `/run/secrets/firebase.json`, dejando vacía la alternativa JSON.
 
 La configuración e importación RapidAPI están descritas en [PRUEBA_RAPIDAPI.md](../docs/PRUEBA_RAPIDAPI.md); la integración no se ha probado con cuota ni servicios Firebase reales en esta variante. El acceso desde firmware y la migración manual de datos antiguos dedicados quedan para fases posteriores. No usar varios workers/réplicas todavía. El inicio de API y el vaciado de un hueco eliminan objetos de Storage que ya no estén referenciados por una selección; fallos quedan pendientes para el siguiente intento.
+
+## Imagen decorativa de reposo
+
+La web envía la imagen recortada a `POST /home-image`; el backend requiere Firebase Storage, acepta Data URL PNG/JPEG/WebP/GIF/SVG de hasta 8 MiB y publica un JPEG optimizado de 480 × 480. `DELETE /home-image` restaura la imagen predefinida. Los contratos, ejemplos `curl` y errores están en [API.md](../docs/API.md). La demostración web no llama a estos endpoints.

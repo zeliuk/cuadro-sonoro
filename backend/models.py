@@ -37,3 +37,7 @@ class StationSaved(BaseModel):
     logo_warning: str | None = None
     deleted_objects: int = 0
     cleanup_pending: bool = False
+
+
+class DecorativeImage(BaseModel):
+    image_data: str = Field(min_length=1, max_length=11_200_000)

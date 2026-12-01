@@ -1,6 +1,6 @@
 # API del prototipo: endpoints y ejemplos
 
-Este catálogo describe las nueve operaciones implementadas en `backend/main.py`. Todas salvo `/health` requieren el identificador del cuadro en Bearer como selector de ámbito, no como autenticación. Cualquier identificador válido crea o recupera automáticamente su registro. API y cliente directo calculan el mismo SHA-256 UTF-8 para aislar datos y medios; los huecos son `0`, `1`, `2` en HTTP y «01», «02», «03» en la interfaz. No hay usuarios ni lista de cuadros autorizados: quien use un identificador puede leer y cambiar ese ámbito por API. Por decisión expresa de Carlos, RTDB/Storage permiten además lectura sin sesión a quien conozca las URLs concretas, mientras sus reglas bloquean listados y escrituras públicas. Ver [Firebase](../firebase/README.md).
+Este catálogo describe las once operaciones implementadas en `backend/main.py`. Todas salvo `/health` requieren el identificador del cuadro en Bearer como selector de ámbito, no como autenticación. Cualquier identificador válido crea o recupera automáticamente su registro. API y cliente directo calculan el mismo SHA-256 UTF-8 para aislar datos y medios; los huecos son `0`, `1`, `2` en HTTP y «01», «02», «03» en la interfaz. No hay usuarios ni lista de cuadros autorizados: quien use un identificador puede leer y cambiar ese ámbito por API. Por decisión expresa de Carlos, RTDB/Storage permiten además lectura sin sesión a quien conozca las URLs concretas, mientras sus reglas bloquean listados y escrituras públicas. Ver [Firebase](../firebase/README.md).
 
 ## Arranque y variables para los ejemplos
 
@@ -26,6 +26,8 @@ Las operaciones de cuadro requieren `Authorization: Bearer ...` con un identific
 | POST | `/stations` | Bearer del cuadro | Guardar una radio en un hueco propio. |
 | DELETE | `/slots/{slot}` | Bearer del cuadro | Vaciar un hueco y cancelar sus tareas. |
 | GET | `/media/{slot}` | Bearer del cuadro | Obtener URL de escucha e imagen del cuadro. |
+| POST | `/home-image` | Bearer del cuadro | Guardar la imagen de reposo optimizada en Storage. |
+| DELETE | `/home-image` | Bearer del cuadro | Restaurar la imagen predefinida y limpiar medios huérfanos. |
 
 Documentación automática: [Swagger](http://127.0.0.1:8000/docs), [ReDoc](http://127.0.0.1:8000/redoc) y [OpenAPI](http://127.0.0.1:8000/openapi.json). Se incluye también el [esquema exportado del prototipo](openapi.prototype.json). No son endpoints de control del ESP32.
 
@@ -126,10 +128,10 @@ curl -sS "$API_BASE/state" \
 Respuesta inicial 200:
 
 ```json
-{"slots":{},"jobs":{}}
+{"slots":{},"jobs":{},"home_image":null}
 ```
 
-Los huecos se indexan por `slot-0`, `slot-1`, `slot-2`; las tareas por su `id`. Una canción lista contiene `id`, `kind: "song"`, `title`, `artist`, `source_id`, `duration`, `audio_key`, `image_key` y `created_at`. Una emisora contiene `id`, `kind: "station"`, `title`, `artist` y `url`. El estado corresponde al identificador Bearer. En Firebase, la ruta `slots` se lee sin autenticación y su URL conocida permite acceder a esos datos; las tareas no se incluyen en esa ruta pública. Una primera consulta API con su identificador crea y persiste el estado vacío del cuadro; las siguientes reutilizan el mismo registro.
+Los huecos se indexan por `slot-0`, `slot-1`, `slot-2`; las tareas por su `id`. Una canción lista contiene `id`, `kind: "song"`, `title`, `artist`, `source_id`, `duration`, `audio_key`, `image_key` y `created_at`. Una emisora contiene `id`, `kind: "station"`, `title`, `artist` y `url`. `home_image` es `null` mientras se use la imagen predefinida; al elegir una incluye `image_key` y `image_url` del JPEG optimizado. El estado corresponde al identificador Bearer. En Firebase, `slots` y `home_image` se leen sin autenticación; las tareas no se incluyen en esas rutas públicas.
 
 Las tareas incluyen los datos de solicitud, estado, mensaje, porcentaje y marcas temporales que se hayan publicado. La web consulta esta ruta cada 2,5 s mientras haya una importación activa y cada 120 s en reposo; pausa en segundo plano y consulta al volver. La maqueta de solo lectura consulta cada 60 s mientras está visible. No hay SSE ni un endpoint de consulta individual de tarea implementado; usar `jobs[job_id]`. La poda actual conserva un número limitado de tareas finalizadas y aún debe revisarse.
 
@@ -199,8 +201,32 @@ Para una canción, devuelve URLs directas estables de Storage, legibles sin sesi
 
 El endpoint sigue recibiendo el Bearer para seleccionar el registro del cuadro, pero construir la URL no contacta Firebase ni firma un enlace temporal. Se requiere `FIREBASE_STORAGE_BUCKET`; sin bucket responde 503. El ESP32 no depende de este endpoint durante la reproducción: obtiene `audio_key` desde RTDB y forma la URL directa descrita en [Firebase](../firebase/README.md). Un hueco sin contenido devuelve 404: `{"detail":"Espacio vacío."}`.
 
+## POST /home-image
+
+Guarda una imagen elegida por el usuario como imagen de reposo del cuadro. Requiere Firebase Storage accesible en el backend. Envía un Data URL base64 en JSON; se acepta PNG, JPEG, WebP, GIF o SVG hasta 8 MiB decodificados y se limita la imagen a las dimensiones máximas compartidas con logos. El servidor aplica orientación EXIF, recorta al centro para llenar la pantalla cuadrada sin deformar y genera un JPEG 480 × 480 optimizado. Solo tras subirlo actualiza `home_image`; luego elimina de Storage objetos ya no referenciados. No altera huecos, tareas o canciones.
+
+```bash
+base64 foto.jpg | tr -d '\n' | python3 -c 'import sys; print("data:image/jpeg;base64," + sys.stdin.read())' | python3 -c 'import json,sys; print(json.dumps({"image_data":sys.stdin.read()}))' | curl -sS "$API_BASE/home-image" \
+  -H "Authorization: Bearer $FRAME_ID" \\
+  -H 'Content-Type: application/json' \\
+  --data-binary @-
+```
+
+200: `{"ok":true,"home_image":{"image_key":"…","image_url":"https://…"},"deleted_objects":0,"cleanup_pending":false}`. 401 si falta o no es válido el identificador; 422 si el formato/contenido/dimensiones no son aceptables; 503 si Storage no está configurado o falla la subida. La URL de Storage es legible por quien la conozca según las reglas actuales.
+
+## DELETE /home-image
+
+Restaura la imagen decorativa predefinida al quitar `home_image` del estado; elimina los medios del cuadro que ya no estén referenciados.
+
+```bash
+curl -sS -X DELETE "$API_BASE/home-image" \
+  -H "Authorization: Bearer $FRAME_ID"
+```
+
+200: `{"ok":true,"deleted_objects":1,"cleanup_pending":false}`; el contador puede ser cero. 401 si falta o no es válido el identificador. No modifica selecciones musicales.
+
 ## Qué no está implementado
 
-El SHA-256 del identificador válido deriva el ámbito: RTDB guarda cada uno bajo `frames/{sha256}`; SQLite local usa filas independientes en `frame_states`; los objetos de cada ejecución se guardan bajo `private/frames/{sha256}/{job_id}/{execution_id}/` para impedir que una subida tardía pise el intento vigente. La publicación del hueco y `ready` comparten transacción. No hay lista de IDs ni usuarios. Los registros antiguos de `prototypes/sonoro` y la tabla local `state` no se migran porque no identifican un cuadro de forma fiable. La búsqueda de Radio Browser ya está disponible; no existen aún imagen decorativa, estado de dispositivo ni comandos remotos. No añadir rutas de reproducir/detener/volumen del cuadro: no pertenecen al alcance inicial.
+El SHA-256 del identificador válido deriva el ámbito: RTDB guarda cada uno bajo `frames/{sha256}`; SQLite local usa filas independientes en `frame_states`; los objetos de cada ejecución se guardan bajo `private/frames/{sha256}/{job_id}/{execution_id}/` para impedir que una subida tardía pise el intento vigente. La publicación del hueco y `ready` comparten transacción. No hay lista de IDs ni usuarios. Los registros antiguos de `prototypes/sonoro` y la tabla local `state` no se migran porque no identifican un cuadro de forma fiable. La búsqueda de Radio Browser y la selección/guardado de imagen decorativa están implementadas en backend y web; el firmware aún no descarga ni muestra esta imagen. No existen estado de dispositivo ni comandos remotos. No añadir rutas de reproducir/detener/volumen del cuadro: no pertenecen al alcance inicial.
 
 Consultar [PRUEBA_API.md](PRUEBA_API.md) para el orden de prueba, [ESTADO.md](ESTADO.md) para las diferencias con el producto y [VALIDACION.md](VALIDACION.md) para la evidencia ejecutada.
