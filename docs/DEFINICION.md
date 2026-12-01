@@ -133,7 +133,7 @@ La reproducción anterior continúa hasta que se detenga o termine la canción. 
 - Al terminar una canción se detiene. No repite ni salta automáticamente a otro hueco.
 - Las emisoras continúan hasta detenerlas, cambiar de selección o encontrar un problema de conexión que impida seguir.
 - Al encender o reiniciar, el cuadro muestra la imagen decorativa y permanece en silencio. Conserva selecciones y último volumen utilizado.
-- El volumen se controla con la rueda física. No se incluye ajuste remoto de volumen desde la web. Al seleccionar una emisora, la web muestra una vista previa del logo del directorio y permite sustituirlo por una imagen propia. El backend normaliza el logo a JPEG 480 × 480 en Firebase Storage; el cuadro muestra esa copia. Si no hay logo o no se puede procesar, conserva una vista informativa y explica el motivo.
+- El volumen se controla con la rueda física. No se incluye ajuste remoto de volumen desde la web. Al seleccionar una emisora, la web muestra una vista previa del logo del directorio y permite sustituirlo por una imagen propia. El backend normaliza el logo a JPEG 480 × 480 en Firebase Storage, recortando márgenes detectables y llenando el cuadrado aunque se deforme si el original no es cuadrado; el cuadro muestra esa copia. Si no hay logo o no se puede procesar, conserva una vista informativa y explica el motivo.
 
 ### En la web
 

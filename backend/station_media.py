@@ -134,7 +134,7 @@ def _trim_background(image):
 
 
 def normalize_station_logo(url=None, source_data=None):
-    """Return a 480x480 JPEG with the logo fitted without cropping."""
+    """Return a 480x480 JPEG with detected margins trimmed and image enlarged."""
     from PIL import Image, ImageOps
 
     content = _uploaded_logo_data(source_data) if source_data else _download(url)
@@ -147,10 +147,11 @@ def normalize_station_logo(url=None, source_data=None):
             source.seek(0)
             image = ImageOps.exif_transpose(source).convert('RGBA')
             image = _trim_background(image)
-            image.thumbnail((CANVAS_SIZE - 40, CANVAS_SIZE - 40), Image.Resampling.LANCZOS)
+            # Station artwork is inconsistent; fill the device's square logo area
+            # even when this stretches a non-square source.
+            image = image.resize((CANVAS_SIZE, CANVAS_SIZE), Image.Resampling.LANCZOS)
             canvas = Image.new('RGBA', (CANVAS_SIZE, CANVAS_SIZE), BACKGROUND)
-            canvas.alpha_composite(image, ((CANVAS_SIZE - image.width) // 2,
-                                           (CANVAS_SIZE - image.height) // 2))
+            canvas.alpha_composite(image, (0, 0))
             output = io.BytesIO()
             canvas.convert('RGB').save(output, format='JPEG', quality=90, optimize=True)
             return output.getvalue()

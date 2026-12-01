@@ -714,3 +714,7 @@ Verificación local: `python3 -m compileall -q backend`, `node --check web/app.j
 Al elegir una emisora, la web permite revisar el favicon antes de guardarlo y sustituirlo por un archivo PNG, JPEG, WebP o GIF de hasta 2 MiB. El backend recorta márgenes transparentes o fondos exteriores uniformes, mantiene el contenido y genera JPEG 480 × 480. Los errores se explican sin exponer URLs y no impiden guardar la emisora.
 
 Comprobaciones locales: `python3 -m compileall -q backend`, `node --check web/app.js` y `git diff --check` pasaron. No se ejecutaron tests ni se accedió a Firebase; pendiente validar en móvil, con Storage real y en Waveshare. No desplegado.
+
+### Relleno completo del cuadrado del logo — 1 de diciembre de 2026
+
+El conversor redimensiona la imagen directamente a 480 × 480 sin conservar proporción, para ocupar el área completa de pantalla. Se acepta la posible deformación para ampliar el logo. Comprobaciones locales de Python, sintaxis JS y `git diff --check` pasadas; pendiente validación visual con imágenes reales, Firebase Storage y Waveshare. No desplegado.
