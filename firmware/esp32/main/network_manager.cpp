@@ -160,6 +160,24 @@ void set_initial_data_loading(bool loading) {
     bsp_display_unlock();
 }
 
+bool finish_song_on_home(int slot, uint32_t playback_generation) {
+    xSemaphoreTake(g_slots_mutex, portMAX_DELAY);
+    if (g_audio_requested_slot.load() != slot ||
+        g_audio_request_generation.load() != playback_generation ||
+        !g_view || !bsp_display_lock(pdMS_TO_TICKS(500))) {
+        xSemaphoreGive(g_slots_mutex);
+        return false;
+    }
+    g_audio_requested_slot.store(-1);
+    g_view->showIdle();
+    g_cover_screen_visible = false;
+    g_displayed_slot = -1;
+    g_view_ready_slot = -1;
+    bsp_display_unlock();
+    xSemaphoreGive(g_slots_mutex);
+    return true;
+}
+
 void show_firebase_cover(int slot, const std::string& title, const std::string& artist) {
     if (!g_view || slot < 0 || slot >= static_cast<int>(g_cover_cache.size()) ||
         !g_cover_cache[static_cast<size_t>(slot)].pixels ||
@@ -1360,7 +1378,9 @@ void audio_task(void*) {
                 : "No se pudo cargar el audio. Vuelve a pulsar el hueco.");
             ESP_LOGW(TAG, "No se pudo reproducir el hueco %d", slot + 1);
         }
-        if (g_audio_request_generation.load() == playback_generation) {
+        const bool returned_home = result == sonoro::PlaybackResult::Completed &&
+            !is_station && finish_song_on_home(slot, playback_generation);
+        if (!returned_home && g_audio_request_generation.load() == playback_generation) {
             int expected = slot;
             g_audio_requested_slot.compare_exchange_strong(expected, -1);
         }

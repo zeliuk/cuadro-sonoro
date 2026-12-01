@@ -10,7 +10,7 @@
 
 namespace {
 constexpr char TAG[] = "sonoro_diag";
-constexpr char VERSION[] = "0.4.35-matching-audio-loader";
+constexpr char VERSION[] = "0.4.36-return-home-after-song";
 
 sonoro::View* view = nullptr;
 
