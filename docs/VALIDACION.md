@@ -861,3 +861,8 @@ Tras detectar y recortar márgenes, el conversor redimensiona la imagen directam
 ### Conversión segura de SVG de emisoras — 1 de diciembre de 2026
 
 Se añadió CairoSVG para convertir SVG a PNG en memoria, salida limitada a 480 × 480, antes de la normalización JPEG. `unsafe=False`; se rechazan DTD/entidades, scripts, `foreignObject` y referencias externas para evitar carga de recursos remotos. Docker instala `libcairo2`; para desarrollo nativo macOS requiere Cairo instalado con Homebrew. Pendiente verificar build Docker y casos SVG válidos/no válidos; no se ejecutaron tests ni se probó servicio real.
+
+
+### Reproducción con solo imagen — 1 de diciembre de 2026
+
+Se desactivaron por constante las capas de texto y los indicadores de audio sobre la portada/logo en la vista compartida, conservando el código para futura reactivación. Los estados de carga y error siguen registrados internamente. Compilación ESP-IDF 5.5.5 completada: binario 0x2e87a0 bytes, 81 % de partición libre. Revisión visual en simulador y prueba física pendientes; no se usaron servicios ni se cargó en hardware.
