@@ -14,6 +14,7 @@ MAX_SOURCE_DIMENSION = 4096
 MAX_SOURCE_PIXELS = 4_194_304
 CANVAS_SIZE = 480
 BACKGROUND = (238, 229, 218, 255)
+SVG_EXTERNAL_REFERENCE = re.compile(r'url\(\s*["\']?(?!#)', re.IGNORECASE)
 
 
 class StationLogoError(ValueError):
@@ -84,9 +85,9 @@ def _download(url):
 
 
 def _uploaded_logo_data(data_uri):
-    match = re.fullmatch(r'data:image/(?:png|jpeg|webp|gif);base64,([A-Za-z0-9+/=]+)', data_uri or '')
+    match = re.fullmatch(r'data:image/(?:png|jpeg|webp|gif|svg\+xml);base64,([A-Za-z0-9+/=]+)', data_uri or '')
     if not match:
-        raise StationLogoError('El archivo debe ser PNG, JPEG, WebP o GIF')
+        raise StationLogoError('El archivo debe ser PNG, JPEG, WebP, GIF o SVG')
     try:
         data = base64.b64decode(match.group(1), validate=True)
     except ValueError:
@@ -94,6 +95,37 @@ def _uploaded_logo_data(data_uri):
     if not data or len(data) > MAX_SOURCE_BYTES:
         raise StationLogoError('El logo está vacío o supera 2 MiB')
     return data
+
+
+def _rasterize_svg(content):
+    """Rasterize bounded SVG without allowing external resource fetches."""
+    lowered = content.lower()
+    if any(token in lowered for token in (
+            b'<!doctype', b'<!entity', b'<?xml-stylesheet', b'<script', b'<foreignobject', b'@import')):
+        raise StationLogoError('El SVG contiene elementos externos o no permitidos')
+    if SVG_EXTERNAL_REFERENCE.search(content.decode('utf-8', errors='ignore')):
+        raise StationLogoError('El SVG intenta cargar recursos externos')
+    try:
+        from defusedxml import ElementTree
+        root = ElementTree.fromstring(content)
+        if root.tag not in ('svg', '{http://www.w3.org/2000/svg}svg'):
+            raise StationLogoError('El archivo no contiene un SVG válido')
+        for element in root.iter():
+            for key, value in element.attrib.items():
+                if key.rsplit('}', 1)[-1].lower() == 'href' and value and not value.strip().startswith('#'):
+                    raise StationLogoError('El SVG intenta cargar recursos externos')
+                if SVG_EXTERNAL_REFERENCE.search(value) or re.search(r'u\\', value, re.IGNORECASE):
+                    raise StationLogoError('El SVG intenta cargar recursos externos')
+            text = element.text or ''
+            if SVG_EXTERNAL_REFERENCE.search(text) or re.search(r'u\\', text, re.IGNORECASE):
+                raise StationLogoError('El SVG intenta cargar recursos externos')
+        import cairosvg
+        return cairosvg.svg2png(bytestring=content, output_width=CANVAS_SIZE,
+                                output_height=CANVAS_SIZE, unsafe=False)
+    except StationLogoError:
+        raise
+    except Exception:
+        raise StationLogoError('El archivo SVG no se pudo convertir') from None
 
 
 def _trim_background(image):
@@ -139,6 +171,9 @@ def normalize_station_logo(url=None, source_data=None):
 
     content = _uploaded_logo_data(source_data) if source_data else _download(url)
     try:
+        prefix = content[:4096].lstrip(b'\xef\xbb\xbf \t\r\n')
+        if prefix.startswith(b'<') and b'<svg' in prefix.lower():
+            content = _rasterize_svg(content)
         with Image.open(io.BytesIO(content)) as source:
             width, height = source.size
             if (width <= 0 or height <= 0 or width > MAX_SOURCE_DIMENSION or

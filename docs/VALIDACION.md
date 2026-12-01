@@ -718,3 +718,7 @@ Comprobaciones locales: `python3 -m compileall -q backend`, `node --check web/ap
 ### Relleno completo del cuadrado del logo — 1 de diciembre de 2026
 
 El conversor redimensiona la imagen directamente a 480 × 480 sin conservar proporción, para ocupar el área completa de pantalla. Se acepta la posible deformación para ampliar el logo. Comprobaciones locales de Python, sintaxis JS y `git diff --check` pasadas; pendiente validación visual con imágenes reales, Firebase Storage y Waveshare. No desplegado.
+
+### Conversión segura de SVG de emisoras — 1 de diciembre de 2026
+
+Se añadió CairoSVG para convertir SVG a PNG en memoria, salida limitada a 480 × 480, antes de la normalización JPEG. `unsafe=False`; se rechazan DTD/entidades, scripts, `foreignObject` y referencias externas para evitar carga de recursos remotos. Docker instala `libcairo2`; para desarrollo nativo macOS requiere Cairo instalado con Homebrew. Pendiente verificar build Docker y casos SVG válidos/no válidos; no se ejecutaron tests ni se probó servicio real.

@@ -213,7 +213,7 @@ function startDemo(result,slot){
 function showStationLogoPanel(station){
   pendingStation=station;pendingLogoData='';$('station-logo-file').value='';
   $('station-logo-station-name').textContent=station.title;
-  $('station-logo-caption').textContent='Usaremos el logo del directorio si está disponible. Puedes elegir una imagen PNG, JPEG, WebP o GIF de hasta 2 MiB.';
+  $('station-logo-caption').textContent='Usaremos el logo del directorio si está disponible. Puedes elegir una imagen PNG, JPEG, WebP, GIF o SVG de hasta 2 MiB.';
   $('station-logo-reset').hidden=true;$('station-logo-status').hidden=true;$('station-logo-status').textContent='';
   showError('station-logo-error','');
   const image=safeImageUrl(station.favicon);$('station-logo-preview').hidden=!image;$('station-logo-preview').src=image;
@@ -259,11 +259,12 @@ $('radio-manual-save').onclick=async()=>{
 $('station-logo-pick').onclick=()=>$('station-logo-file').click();
 $('station-logo-file').onchange=()=>{
   const file=$('station-logo-file').files?.[0];if(!file)return;
-  if(!['image/png','image/jpeg','image/webp','image/gif'].includes(file.type)){showError('station-logo-error','Elige una imagen PNG, JPEG, WebP o GIF.');$('station-logo-file').value='';return;}
+  if(!['image/png','image/jpeg','image/webp','image/gif','image/svg+xml'].includes(file.type)&&!file.name.toLowerCase().endsWith('.svg')){showError('station-logo-error','Elige una imagen PNG, JPEG, WebP, GIF o SVG.');$('station-logo-file').value='';return;}
   if(file.size>2*1024*1024){showError('station-logo-error','La imagen debe ocupar como máximo 2 MiB.');$('station-logo-file').value='';return;}
   const reader=new FileReader();reader.onload=()=>{
     if(typeof reader.result!=='string'){showError('station-logo-error','No se pudo leer la imagen.');return;}
-    pendingLogoData=reader.result;$('station-logo-preview').src=reader.result;$('station-logo-preview').hidden=false;$('station-logo-placeholder').hidden=true;
+    const dataUrl=file.name.toLowerCase().endsWith('.svg')?reader.result.replace(/^data:[^;,]*;base64,/,'data:image/svg+xml;base64,'):reader.result;
+    pendingLogoData=dataUrl;$('station-logo-preview').src=dataUrl;$('station-logo-preview').hidden=false;$('station-logo-placeholder').hidden=true;
     $('station-logo-caption').textContent=`Logo propio: ${file.name}. Se ajustará automáticamente sin recortar el contenido.`;
     $('station-logo-reset').textContent=pendingStation?.favicon?'Usar el logo del directorio':'Quitar imagen propia';$('station-logo-reset').hidden=false;showError('station-logo-error','');
   };reader.onerror=()=>showError('station-logo-error','No se pudo leer la imagen.');reader.readAsDataURL(file);

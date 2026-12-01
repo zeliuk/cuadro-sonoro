@@ -110,3 +110,7 @@ Comprobaciones locales: `python3 -m compileall -q backend`, `node --check web/ap
 ### Logo de emisora ampliado para el cuadrado de pantalla — 1 de diciembre de 2026
 
 Tras recortar márgenes transparentes o fondos uniformes detectables, el backend estira la imagen a 480 × 480 para ocupar el área completa del logo en el dispositivo. Si el origen no es cuadrado, puede deformarse; se acepta para aprovechar mejor el espacio disponible. Pendiente validar visualmente con ejemplos reales y en Waveshare; no desplegado.
+
+### Rasterización de logos SVG — 1 de diciembre de 2026
+
+El guardado de emisoras detecta contenido SVG tanto desde `favicon` como en una imagen propia subida desde la web, lo rasteriza con CairoSVG y después utiliza el mismo recorte y JPEG 480 × 480. Se bloquean entidades, scripts, elementos embebidos y referencias externas; la conversión se limita a salida de 480 × 480 y entrada máxima de 2 MiB. Docker instala la biblioteca nativa Cairo requerida. Pendiente compilar/desplegar imagen Docker y validar SVG de Radio Browser/Firebase; no probado con servicio real.

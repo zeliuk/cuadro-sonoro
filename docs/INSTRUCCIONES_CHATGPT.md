@@ -22,3 +22,5 @@ Actualización 30 de noviembre de 2026: al guardar emisoras, el backend intenta 
 Actualización 30 de noviembre de 2026: la selección de emisoras permite vista previa y carga opcional de logo propio; el backend recorta márgenes transparentes/uniformes, normaliza el resultado y comunica errores sin URLs. Comprobaciones locales de Python, JavaScript y diff pasadas. Pendiente validar en móvil y con Firebase/Waveshare; desplegar API y web para publicarlo. Copiar manualmente estas instrucciones a ChatGPT.
 
 Actualización 1 de diciembre de 2026: el backend recorta márgenes detectables del logo y estira la imagen a 480 × 480 para llenar el cuadrado de pantalla; se acepta la deformación si el original no es cuadrado. Pendiente validar visualmente con ejemplos reales y en Waveshare, y desplegar API. Copiar manualmente estas instrucciones a ChatGPT.
+
+Actualización 1 de diciembre de 2026: la API rasteriza logos SVG desde Radio Browser o imagen propia con CairoSVG antes de normalizar. Rechaza referencias externas y elementos activos; Docker instala `libcairo2`. Build/despliegue Docker y validación real pendientes. Copiar manualmente estas instrucciones a ChatGPT.

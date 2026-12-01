@@ -4,7 +4,7 @@
 
 ## Requisitos e instalación nativa
 
-Python 3.12. La búsqueda usa yt-dlp y requiere salida a YouTube; la extracción necesita un runtime JavaScript compatible (Deno en Docker) y `yt-dlp-ejs`. La descarga del resultado elegido usa RapidAPI (`RAPIDAPI_KEY` y `RAPIDAPI_USERNAME`, solo en backend) y requiere además FFmpeg/ffprobe y Firebase Storage para publicar.
+Python 3.12. La búsqueda usa yt-dlp y requiere salida a YouTube; la extracción necesita un runtime JavaScript compatible (Deno en Docker) y `yt-dlp-ejs`. La descarga del resultado elegido usa RapidAPI (`RAPIDAPI_KEY` y `RAPIDAPI_USERNAME`, solo en backend) y requiere además FFmpeg/ffprobe y Firebase Storage para publicar. Para rasterizar SVG en desarrollo nativo también hace falta Cairo: `brew install cairo` en macOS o el paquete `libcairo2` en Debian/Ubuntu. La imagen Docker ya instala `libcairo2`.
 
 ```bash
 python3.12 -m venv .venv
@@ -38,7 +38,7 @@ En otra terminal:
 curl -sS http://127.0.0.1:8000/health
 ```
 
-Sin Firebase se espera `{"ok":true,"storage_configured":false,"durable_state":false}`. Las banderas no prueban conectividad. La búsqueda de emisoras usa Radio Browser y requiere salida HTTPS a Internet; si el proveedor no responde, `POST /stations/search` devuelve 502. La API no prueba ni descarga las URL de stream. Al guardar una emisora, `POST /stations` intenta normalizar su `favicon` en Firebase Storage a JPEG 480 × 480; esta descarga opcional exige salida HTTPS y Storage configurado. También acepta `logo_data` como Data URL de una imagen propia (hasta 2 MiB). La normalización recorta márgenes transparentes/uniformes y estira la imagen para llenar el cuadrado, aunque se deforme si no es cuadrada; muestra un `logo_warning` sin URL si falla. Los fallos temporales de descarga se reintentan una vez; el registro de emisora se guarda aunque no haya logo.
+Sin Firebase se espera `{"ok":true,"storage_configured":false,"durable_state":false}`. Las banderas no prueban conectividad. La búsqueda de emisoras usa Radio Browser y requiere salida HTTPS a Internet; si el proveedor no responde, `POST /stations/search` devuelve 502. La API no prueba ni descarga las URL de stream. Al guardar una emisora, `POST /stations` intenta normalizar su `favicon` en Firebase Storage a JPEG 480 × 480; esta descarga opcional exige salida HTTPS y Storage configurado. También acepta `logo_data` como Data URL de una imagen propia (hasta 2 MiB), incluido SVG. Los SVG se rasterizan en el backend con referencias externas bloqueadas y después siguen la misma normalización; márgenes transparentes/uniformes se recortan y el resto se estira para llenar el cuadrado. Puede deformarse si no es cuadrado. Si falla muestra `logo_warning` sin URL. Los fallos temporales de descarga se reintentan una vez; el registro de emisora se guarda aunque no haya logo.
 
 El identificador Bearer debe tener entre 1 y 128 caracteres ASCII: letras, números, guion o guion bajo; no se compara con ningún registro. Cualquier persona que conozca un identificador puede leer o cambiar los datos de su ámbito mediante la API. Sin Storage configurado, la importación devuelve 503.
 

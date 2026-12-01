@@ -149,7 +149,7 @@ Para reintentar manualmente, la interfaz vuelve a llamar a `/imports` con los da
 
 ## POST /stations
 
-Guarda una emisora en el hueco. Acepta URL manual o los metadatos de la selección de Radio Browser; no comprueba el contenido del stream. El campo opcional `logo_data` permite enviar una imagen propia como Data URL (`data:image/png;base64,...`, JPEG, WebP o GIF), con máximo 2 MiB decodificados. Si se envía, tiene prioridad sobre `favicon`. Si se recibe `favicon` y Firebase Storage está configurado, el backend descarga el logo con validación HTTPS/destino público, límite de 2 MiB y hasta tres redirecciones; un fallo de transporte temporal se reintenta una vez. La imagen se normaliza a JPEG 480 × 480: se recortan márgenes transparentes o claramente uniformes y se estira para llenar el cuadrado, aunque se deforme si el original no es cuadrado. RTDB guarda la URL normalizada en `favicon` y su clave interna en `favicon_key`, que usa la limpieza de medios. Si no se puede normalizar, la emisora se guarda igualmente con el logo original cuando exista y la respuesta incluye `logo_normalized: false` y un `logo_warning` seguro, sin URL. Puede sustituir el registro anterior; después intenta eliminar medios sin referencias.
+Guarda una emisora en el hueco. Acepta URL manual o los metadatos de la selección de Radio Browser; no comprueba el contenido del stream. El campo opcional `logo_data` permite enviar una imagen propia como Data URL (`data:image/png;base64,...`, JPEG, WebP, GIF o SVG), con máximo 2 MiB decodificados. Si se envía, tiene prioridad sobre `favicon`. Si se recibe `favicon` y Firebase Storage está configurado, el backend descarga el logo con validación HTTPS/destino público, límite de 2 MiB y hasta tres redirecciones; un fallo de transporte temporal se reintenta una vez. Los SVG se rasterizan en el backend con referencias externas bloqueadas. La imagen se normaliza a JPEG 480 × 480: se recortan márgenes transparentes o claramente uniformes y se estira para llenar el cuadrado, aunque se deforme si el original no es cuadrado. RTDB guarda la URL normalizada en `favicon` y su clave interna en `favicon_key`, que usa la limpieza de medios. Si no se puede normalizar, la emisora se guarda igualmente con el logo original cuando exista y la respuesta incluye `logo_normalized: false` y un `logo_warning` seguro, sin URL. Puede sustituir el registro anterior; después intenta eliminar medios sin referencias.
 
 | Campo JSON | Tipo | Restricción |
 |---|---|---|
@@ -157,7 +157,7 @@ Guarda una emisora en el hueco. Acepta URL manual o los metadatos de la selecci�
 | `title` | string | Entre 1 y 100 caracteres. |
 | `url` | string | Máximo 1000 caracteres; HTTPS con hostname y sin usuario/contraseña. |
 | `stationuuid`, `country`, `homepage`, `favicon`, `codec` | string o null | Metadatos opcionales del directorio; `favicon` HTTPS, máximo 1000 caracteres. |
-| `logo_data` | string o null | Opcional; Data URL base64 PNG, JPEG, WebP o GIF, máximo 2 MiB decodificados (2 800 000 caracteres). Si existe, se procesa en lugar de `favicon`. |
+| `logo_data` | string o null | Opcional; Data URL base64 PNG, JPEG, WebP, GIF o SVG, máximo 2 MiB decodificados (2 800 000 caracteres). Si existe, se procesa en lugar de `favicon`. |
 | `bitrate` | integer o null | Opcional, entre 0 y 100000. |
 
 Ejemplo sintético para comprobar el contrato en **desarrollo local**; el enlace no es una emisora funcional:
