@@ -866,3 +866,11 @@ Se añadió CairoSVG para convertir SVG a PNG en memoria, salida limitada a 480 
 ### Reproducción con solo imagen — 1 de diciembre de 2026
 
 Se desactivaron por constante las capas de texto y los indicadores de audio sobre la portada/logo en la vista compartida, conservando el código para futura reactivación. Los estados de carga y error siguen registrados internamente. Compilación ESP-IDF 5.5.5 completada: binario 0x2e87a0 bytes, 81 % de partición libre. Revisión visual en simulador y prueba física pendientes; no se usaron servicios ni se cargó en hardware.
+
+### Indicadores de carga sobre las imágenes — 1 de diciembre de 2026
+
+Se añadió un spinner pequeño sobre la imagen decorativa desde el inicio. En el primer ciclo se conserva mientras falla RTDB y se oculta cuando termina la preparación local de los huecos; las pulsaciones continúan filtradas hasta `SLOTS_READY`. También se reactivó el overlay breve «Preparando audio…» sobre la carátula/logo durante el inicio de canción o emisora, sin reactivar título, artista ni badge. El indicador se retira al primer PCM y muestra error si falla la reproducción. Se actualiza la pantalla activa mediante objetos LVGL, sin sustituir la imagen para cambiar el estado del loader.
+
+Verificación local: `env -u VIRTUAL_ENV -u PYTHONHOME -u PYTHONPATH bash -lc 'source "$HOME/esp/esp-idf/export.sh" && cd firmware/esp32 && idf.py build'` completó con ESP-IDF 5.5.5; binario 0x2e8c00 bytes, 81 % de partición libre. `git diff --check` pasó. No se cargó en hardware ni se revisó visualmente en simulador; quedan por confirmar tamaño/posición, retirada tras preparación y retirada al iniciar audio en Waveshare.
+
+En v0.4.35 el spinner de audio adopta los mismos 32 × 32 px, anclaje inferior derecho, margen de 22 px y colores del loader de home. Se elimina el panel/texto durante la carga; los errores siguen usando su banda informativa. `idf.py build` completó con ESP-IDF 5.5.5; binario 0x2e8b90 bytes, 81 % de partición libre. `git diff --check` pasó. La similitud visual exacta aún requiere inspección del simulador/placa; no se cargó hardware.

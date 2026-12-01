@@ -145,12 +145,18 @@ void show_firebase(const std::string& status, bool connected) {
     bsp_display_unlock();
 }
 
-void show_idle() {
+void show_idle(bool loading = false) {
     if (!g_view || !bsp_display_lock(pdMS_TO_TICKS(500))) return;
-    g_view->showIdle();
+    g_view->showIdle(loading);
     g_cover_screen_visible = false;
     g_displayed_slot = -1;
     g_view_ready_slot = -1;
+    bsp_display_unlock();
+}
+
+void set_initial_data_loading(bool loading) {
+    if (!g_view || !bsp_display_lock(pdMS_TO_TICKS(500))) return;
+    g_view->setInitialDataLoading(loading);
     bsp_display_unlock();
 }
 
@@ -1163,7 +1169,7 @@ void firebase_task(void*) {
         if (!connected) {
             if (!have_snapshot) {
                 ESP_LOGW(TAG, "RTDB aún no disponible; se mantiene la portada decorativa: %s", status.c_str());
-                show_idle();
+                set_initial_data_loading(true);
             }
             else ESP_LOGW(TAG, "RTDB temporalmente no disponible; se conserva la última selección cargada");
         } else {
@@ -1172,7 +1178,8 @@ void firebase_task(void*) {
             current_slots = g_slots;
             xSemaphoreGive(g_slots_mutex);
 
-            const bool changed = !have_snapshot || !same_slots(current_slots, slots);
+            const bool initial_snapshot = !have_snapshot;
+            const bool changed = initial_snapshot || !same_slots(current_slots, slots);
             have_snapshot = true;
             retry_seconds = 5;
             if (changed) {
@@ -1195,12 +1202,16 @@ void firebase_task(void*) {
                 }
                 xSemaphoreGive(g_slots_mutex);
 
-                if (selected < 0) show_idle();
+                if (selected < 0 && initial_snapshot) set_initial_data_loading(true);
+                else if (selected < 0) show_idle(true);
                 else show_selected_slot();
                 discard_obsolete_media_cache();
                 preload_other_covers();
                 const size_t streaming_only_slots = preload_audio_prefixes();
                 xEventGroupSetBits(g_events, SLOTS_READY);
+                if (selected < 0) {
+                    set_initial_data_loading(false);
+                }
                 ESP_LOGI(TAG, "Preparación local terminada; huecos habilitados (%u en streaming sin prefijo)",
                          static_cast<unsigned>(streaming_only_slots));
             } else {

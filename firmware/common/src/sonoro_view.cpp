@@ -31,7 +31,7 @@ View::View(const lv_image_dsc_t* decorative_image, const lv_image_dsc_t* album_c
            const lv_font_t* title_font, const lv_font_t* artist_font)
     : decorative_image_(decorative_image), current_cover_(album_cover),
       title_font_(title_font), artist_font_(artist_font) {
-    showIdle();
+    showIdle(true);
 }
 
 void View::beginScreen() {
@@ -52,6 +52,7 @@ void View::beginScreen() {
     firebase_audio_overlay_ = nullptr;
     firebase_audio_spinner_ = nullptr;
     firebase_audio_label_ = nullptr;
+    initial_loading_spinner_ = nullptr;
 }
 
 void View::loadScreen() {
@@ -96,7 +97,7 @@ lv_obj_t* View::addQr(lv_obj_t* parent, const std::string& payload, int max_size
     return image;
 }
 
-void View::showIdle() {
+void View::showIdle(bool initial_data_loading) {
     playing_ = false;
     mode_ = Mode::Idle;
     beginScreen();
@@ -105,7 +106,26 @@ void View::showIdle() {
     lv_obj_set_size(image, 480, 480);
     lv_image_set_scale(image, 256);
     lv_obj_center(image);
+    setInitialDataLoading(initial_data_loading);
     loadScreen();
+}
+
+void View::setInitialDataLoading(bool loading) {
+    if (mode_ != Mode::Idle) return;
+    if (!loading) {
+        if (initial_loading_spinner_) lv_obj_delete(initial_loading_spinner_);
+        initial_loading_spinner_ = nullptr;
+        return;
+    }
+    if (initial_loading_spinner_ || !content_) return;
+    initial_loading_spinner_ = lv_spinner_create(content_);
+    lv_spinner_set_anim_params(initial_loading_spinner_, 900, 270);
+    lv_obj_set_size(initial_loading_spinner_, 32, 32);
+    lv_obj_set_style_arc_width(initial_loading_spinner_, 3, LV_PART_MAIN);
+    lv_obj_set_style_arc_color(initial_loading_spinner_, lv_color_hex(0xd8cbbb), LV_PART_MAIN);
+    lv_obj_set_style_arc_width(initial_loading_spinner_, 3, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(initial_loading_spinner_, lv_color_hex(0xc77c42), LV_PART_INDICATOR);
+    lv_obj_align(initial_loading_spinner_, LV_ALIGN_BOTTOM_RIGHT, -22, -22);
 }
 
 void View::showDiagnostic(const std::string& version) {
@@ -350,39 +370,39 @@ void View::showFirebaseCover(const std::string& identifier, int slot_number, con
                    24, 16, 432, 66);
         make_label(overlay, artist.c_str(), artist_font_, lv_color_hex(0xe9b980),
                    24, 92, 432, 30);
-        if (audio_loading || !audio_status.empty()) {
-            createFirebaseAudioOverlay(audio_loading, audio_status);
-        }
     }
+    if (audio_loading || !audio_status.empty()) createFirebaseAudioOverlay(audio_loading, audio_status);
     loadScreen();
 }
 
 void View::createFirebaseAudioOverlay(bool loading, const std::string& status) {
+    if (loading) {
+        firebase_audio_overlay_ = lv_obj_create(content_);
+        lv_obj_remove_style_all(firebase_audio_overlay_);
+        lv_obj_set_size(firebase_audio_overlay_, 32, 32);
+        lv_obj_align(firebase_audio_overlay_, LV_ALIGN_BOTTOM_RIGHT, -22, -22);
+        firebase_audio_spinner_ = lv_spinner_create(firebase_audio_overlay_);
+        lv_spinner_set_anim_params(firebase_audio_spinner_, 900, 270);
+        lv_obj_set_size(firebase_audio_spinner_, 32, 32);
+        lv_obj_set_style_arc_width(firebase_audio_spinner_, 3, LV_PART_MAIN);
+        lv_obj_set_style_arc_color(firebase_audio_spinner_, lv_color_hex(0xd8cbbb), LV_PART_MAIN);
+        lv_obj_set_style_arc_width(firebase_audio_spinner_, 3, LV_PART_INDICATOR);
+        lv_obj_set_style_arc_color(firebase_audio_spinner_, lv_color_hex(0xc77c42), LV_PART_INDICATOR);
+        lv_obj_center(firebase_audio_spinner_);
+        return;
+    }
+
     firebase_audio_overlay_ = lv_obj_create(content_);
     lv_obj_remove_style_all(firebase_audio_overlay_);
-    lv_obj_set_size(firebase_audio_overlay_, loading ? 270 : 360, 48);
+    lv_obj_set_size(firebase_audio_overlay_, 360, 48);
     lv_obj_align(firebase_audio_overlay_, LV_ALIGN_TOP_MID, 0, 54);
-    lv_obj_set_style_bg_color(firebase_audio_overlay_,
-        lv_color_hex(loading ? 0x151613 : 0x763d2b), 0);
+    lv_obj_set_style_bg_color(firebase_audio_overlay_, lv_color_hex(0x763d2b), 0);
     lv_obj_set_style_bg_opa(firebase_audio_overlay_, LV_OPA_90, 0);
     lv_obj_set_style_radius(firebase_audio_overlay_, 12, 0);
 
     int label_x = 14;
-    int label_width = loading ? 242 : 332;
-    if (loading) {
-        firebase_audio_spinner_ = lv_spinner_create(firebase_audio_overlay_);
-        lv_spinner_set_anim_params(firebase_audio_spinner_, 900, 270);
-        lv_obj_set_size(firebase_audio_spinner_, 28, 28);
-        lv_obj_set_style_arc_width(firebase_audio_spinner_, 3, LV_PART_MAIN);
-        lv_obj_set_style_arc_color(firebase_audio_spinner_, lv_color_hex(0xd8cbbb), LV_PART_MAIN);
-        lv_obj_set_style_arc_width(firebase_audio_spinner_, 3, LV_PART_INDICATOR);
-        lv_obj_set_style_arc_color(firebase_audio_spinner_, lv_color_hex(0xe9b980), LV_PART_INDICATOR);
-        lv_obj_align(firebase_audio_spinner_, LV_ALIGN_LEFT_MID, 10, 0);
-        label_x = 48;
-        label_width = 208;
-    }
-    const char* label_text = loading ? "Preparando audio..." : status.c_str();
-    firebase_audio_label_ = make_label(firebase_audio_overlay_, label_text, artist_font_,
+    const int label_width = 332;
+    firebase_audio_label_ = make_label(firebase_audio_overlay_, status.c_str(), artist_font_,
         lv_color_hex(0xfff8ed), label_x, 9, label_width, 30);
     lv_obj_set_style_text_align(firebase_audio_label_, LV_TEXT_ALIGN_CENTER, 0);
 }
@@ -415,8 +435,6 @@ void View::setFirebaseAudioLoading(bool loading, const std::string& error) {
 
     mode_ = !error.empty() ? Mode::FirebaseAudioError :
             loading ? Mode::FirebaseAudioLoading : Mode::FirebaseCover;
-    if constexpr (!kShowPlaybackTextOverlays) return;
-
     if (!loading && error.empty()) {
         if (firebase_audio_overlay_) lv_obj_delete(firebase_audio_overlay_);
         firebase_audio_overlay_ = nullptr;
@@ -426,16 +444,14 @@ void View::setFirebaseAudioLoading(bool loading, const std::string& error) {
         return;
     }
 
-    if (!firebase_audio_overlay_) {
-        createFirebaseAudioOverlay(loading, error);
-    } else if (!error.empty()) {
-        if (firebase_audio_spinner_) lv_obj_delete(firebase_audio_spinner_);
+    if (!error.empty()) {
+        if (firebase_audio_overlay_) lv_obj_delete(firebase_audio_overlay_);
+        firebase_audio_overlay_ = nullptr;
         firebase_audio_spinner_ = nullptr;
-        lv_obj_set_size(firebase_audio_overlay_, 360, 48);
-        lv_obj_set_style_bg_color(firebase_audio_overlay_, lv_color_hex(0x763d2b), 0);
-        lv_label_set_text(firebase_audio_label_, error.c_str());
-        lv_obj_set_pos(firebase_audio_label_, 14, 9);
-        lv_obj_set_width(firebase_audio_label_, 332);
+        firebase_audio_label_ = nullptr;
+        createFirebaseAudioOverlay(false, error);
+    } else if (!firebase_audio_overlay_) {
+        createFirebaseAudioOverlay(loading, error);
     }
     mode_ = !error.empty() ? Mode::FirebaseAudioError :
             loading ? Mode::FirebaseAudioLoading : Mode::FirebaseCover;

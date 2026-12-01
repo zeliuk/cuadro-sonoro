@@ -20,7 +20,8 @@ public:
          const lv_font_t* title_font, const lv_font_t* artist_font);
     void showSong(const lv_image_dsc_t* cover, const std::string& title, const std::string& artist);
     void setQrUrl(const std::string& url) { qr_url_ = url; }
-    void showIdle();
+    void showIdle(bool initial_data_loading = false);
+    void setInitialDataLoading(bool loading);
     void showDiagnostic(const std::string& version);
     void showQr(bool return_after_timeout = true);
     void showWifiSetup(const std::string& ssid, const std::string& password,
@@ -49,6 +50,7 @@ private:
     lv_obj_t* firebase_audio_overlay_ = nullptr;
     lv_obj_t* firebase_audio_spinner_ = nullptr;
     lv_obj_t* firebase_audio_label_ = nullptr;
+    lv_obj_t* initial_loading_spinner_ = nullptr;
     const lv_image_dsc_t* decorative_image_;
     const lv_image_dsc_t* current_cover_;
     const lv_font_t* title_font_;
