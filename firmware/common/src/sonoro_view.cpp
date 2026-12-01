@@ -46,6 +46,9 @@ void View::beginScreen() {
     lv_obj_clear_flag(content_, LV_OBJ_FLAG_SCROLLABLE);
     qr_layer_ = nullptr;
     song_overlay_ = nullptr;
+    firebase_audio_overlay_ = nullptr;
+    firebase_audio_spinner_ = nullptr;
+    firebase_audio_label_ = nullptr;
 }
 
 void View::loadScreen() {
@@ -148,6 +151,7 @@ void View::showSong(const lv_image_dsc_t* cover, const std::string& title, const
 }
 
 void View::showQr(bool return_after_timeout) {
+    qr_return_mode_ = mode_;
     beginScreen();
     mode_ = Mode::Qr;
     qr_layer_ = lv_obj_create(content_);
@@ -167,8 +171,40 @@ void View::showQr(bool return_after_timeout) {
         qr_timer_ = lv_timer_create([](lv_timer_t* timer) {
             auto* self = static_cast<View*>(lv_timer_get_user_data(timer));
             self->qr_timer_ = nullptr;
-            self->refresh();
             lv_timer_delete(timer);
+            switch (self->qr_return_mode_) {
+                case Mode::FirebaseCover:
+                    self->showFirebaseCover(self->firebase_identifier_, self->firebase_slot_,
+                                            self->firebase_title_, self->firebase_artist_,
+                                            self->firebase_cover_);
+                    break;
+                case Mode::FirebaseAudioLoading:
+                    self->showFirebaseCover(self->firebase_identifier_, self->firebase_slot_,
+                                            self->firebase_title_, self->firebase_artist_,
+                                            self->firebase_cover_, true);
+                    break;
+                case Mode::FirebaseAudioError: {
+                    const std::string status = self->firebase_audio_status_;
+                    self->showFirebaseCover(self->firebase_identifier_, self->firebase_slot_,
+                                            self->firebase_title_, self->firebase_artist_,
+                                            self->firebase_cover_, false, status);
+                    break;
+                }
+                case Mode::FirebaseLoading:
+                    self->showFirebaseLoading(self->firebase_slot_);
+                    break;
+                case Mode::Diagnostic:
+                    if (!self->firebase_identifier_.empty()) {
+                        self->showFirebaseStatus(self->firebase_identifier_, self->firebase_status_,
+                                                 self->firebase_connected_);
+                    } else {
+                        self->refresh();
+                    }
+                    break;
+                default:
+                    self->refresh();
+                    break;
+            }
         }, 20000, this);
     }
 }
@@ -214,6 +250,11 @@ void View::showWifiConnecting(const std::string& ssid) {
 
 void View::showFirebaseStatus(const std::string& identifier, const std::string& status,
                               bool connected) {
+    firebase_identifier_ = identifier;
+    firebase_status_ = status;
+    firebase_connected_ = connected;
+    firebase_slot_ = -1;
+    firebase_cover_ = nullptr;
     mode_ = Mode::Diagnostic;
     beginScreen();
     auto* title = make_label(content_, connected ? "Conectado a Firebase" : "Firebase no disponible",
@@ -230,7 +271,10 @@ void View::showFirebaseStatus(const std::string& identifier, const std::string& 
     loadScreen();
 }
 
-void View::showFirebaseLoading(int slot_number) {
+void View::showFirebaseLoading(int slot_number, const std::string& identifier) {
+    if (!identifier.empty()) firebase_identifier_ = identifier;
+    firebase_slot_ = slot_number;
+    firebase_cover_ = nullptr;
     mode_ = Mode::FirebaseLoading;
     beginScreen();
     auto* title = make_label(content_, "Cargando selección", title_font_,
@@ -252,9 +296,17 @@ void View::showFirebaseLoading(int slot_number) {
 }
 
 void View::showFirebaseCover(const std::string& identifier, int slot_number, const std::string& title,
-                             const std::string& artist, const lv_image_dsc_t* cover) {
+                             const std::string& artist, const lv_image_dsc_t* cover,
+                             bool audio_loading, const std::string& audio_status) {
     if (!cover || !cover->data || cover->header.w == 0 || cover->header.h == 0) return;
-    mode_ = Mode::FirebaseCover;
+    firebase_identifier_ = identifier;
+    firebase_slot_ = slot_number;
+    firebase_title_ = title;
+    firebase_artist_ = artist;
+    firebase_cover_ = cover;
+    firebase_audio_status_ = audio_status;
+    mode_ = !audio_status.empty() ? Mode::FirebaseAudioError :
+            audio_loading ? Mode::FirebaseAudioLoading : Mode::FirebaseCover;
     beginScreen();
     auto* image = lv_image_create(content_);
     lv_image_set_src(image, cover);
@@ -284,7 +336,90 @@ void View::showFirebaseCover(const std::string& identifier, int slot_number, con
                24, 16, 432, 66);
     make_label(overlay, artist.c_str(), artist_font_, lv_color_hex(0xe9b980),
                24, 92, 432, 30);
+    if (audio_loading || !audio_status.empty()) {
+        createFirebaseAudioOverlay(audio_loading, audio_status);
+    }
     loadScreen();
+}
+
+void View::createFirebaseAudioOverlay(bool loading, const std::string& status) {
+    firebase_audio_overlay_ = lv_obj_create(content_);
+    lv_obj_remove_style_all(firebase_audio_overlay_);
+    lv_obj_set_size(firebase_audio_overlay_, loading ? 270 : 360, 48);
+    lv_obj_align(firebase_audio_overlay_, LV_ALIGN_TOP_MID, 0, 54);
+    lv_obj_set_style_bg_color(firebase_audio_overlay_,
+        lv_color_hex(loading ? 0x151613 : 0x763d2b), 0);
+    lv_obj_set_style_bg_opa(firebase_audio_overlay_, LV_OPA_90, 0);
+    lv_obj_set_style_radius(firebase_audio_overlay_, 12, 0);
+
+    int label_x = 14;
+    int label_width = loading ? 242 : 332;
+    if (loading) {
+        firebase_audio_spinner_ = lv_spinner_create(firebase_audio_overlay_);
+        lv_spinner_set_anim_params(firebase_audio_spinner_, 900, 270);
+        lv_obj_set_size(firebase_audio_spinner_, 28, 28);
+        lv_obj_set_style_arc_width(firebase_audio_spinner_, 3, LV_PART_MAIN);
+        lv_obj_set_style_arc_color(firebase_audio_spinner_, lv_color_hex(0xd8cbbb), LV_PART_MAIN);
+        lv_obj_set_style_arc_width(firebase_audio_spinner_, 3, LV_PART_INDICATOR);
+        lv_obj_set_style_arc_color(firebase_audio_spinner_, lv_color_hex(0xe9b980), LV_PART_INDICATOR);
+        lv_obj_align(firebase_audio_spinner_, LV_ALIGN_LEFT_MID, 10, 0);
+        label_x = 48;
+        label_width = 208;
+    }
+    const char* label_text = loading ? "Preparando audio..." : status.c_str();
+    firebase_audio_label_ = make_label(firebase_audio_overlay_, label_text, artist_font_,
+        lv_color_hex(0xfff8ed), label_x, 9, label_width, 30);
+    lv_obj_set_style_text_align(firebase_audio_label_, LV_TEXT_ALIGN_CENTER, 0);
+}
+
+void View::setFirebaseAudioLoading(bool loading, const std::string& error) {
+    Mode state = mode_ == Mode::Qr ? qr_return_mode_ : mode_;
+    if (state == Mode::FirebaseLoading) {
+        if (loading) return;
+        const std::string status = error.empty()
+            ? "Reproduciendo audio del hueco " + std::to_string(firebase_slot_) + "."
+            : error;
+        if (mode_ == Mode::Qr) {
+            firebase_status_ = status;
+            firebase_connected_ = true;
+            qr_return_mode_ = Mode::Diagnostic;
+        } else {
+            showFirebaseStatus(firebase_identifier_, status, true);
+        }
+        return;
+    }
+    if (state != Mode::FirebaseCover && state != Mode::FirebaseAudioLoading &&
+        state != Mode::FirebaseAudioError) return;
+
+    firebase_audio_status_ = error;
+    if (mode_ == Mode::Qr) {
+        qr_return_mode_ = !error.empty() ? Mode::FirebaseAudioError :
+                          loading ? Mode::FirebaseAudioLoading : Mode::FirebaseCover;
+        return;
+    }
+
+    if (!loading && error.empty()) {
+        if (firebase_audio_overlay_) lv_obj_delete(firebase_audio_overlay_);
+        firebase_audio_overlay_ = nullptr;
+        firebase_audio_spinner_ = nullptr;
+        firebase_audio_label_ = nullptr;
+        mode_ = Mode::FirebaseCover;
+        return;
+    }
+
+    if (!firebase_audio_overlay_) {
+        createFirebaseAudioOverlay(loading, error);
+    } else if (!error.empty()) {
+        if (firebase_audio_spinner_) lv_obj_delete(firebase_audio_spinner_);
+        firebase_audio_spinner_ = nullptr;
+        lv_obj_set_size(firebase_audio_overlay_, 360, 48);
+        lv_obj_set_style_bg_color(firebase_audio_overlay_, lv_color_hex(0x763d2b), 0);
+        lv_label_set_text(firebase_audio_label_, error.c_str());
+        lv_obj_set_pos(firebase_audio_label_, 14, 9);
+        lv_obj_set_width(firebase_audio_label_, 332);
+    }
+    mode_ = !error.empty() ? Mode::FirebaseAudioError :
+            loading ? Mode::FirebaseAudioLoading : Mode::FirebaseCover;
 }
 
 void View::refresh() {

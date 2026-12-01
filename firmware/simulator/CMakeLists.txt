@@ -40,7 +40,7 @@ add_executable(cuadro-sonoro
   src/key_input.cpp
   src/stb_image_impl.cpp
 )
-target_include_directories(cuadro-sonoro PRIVATE include ../common/include third_party)
+target_include_directories(cuadro-sonoro PRIVATE include ../common/include ../common/third_party)
 target_link_libraries(cuadro-sonoro PRIVATE lvgl SDL2::SDL2)
 target_compile_definitions(cuadro-sonoro PRIVATE
   SONORO_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../common/assets"

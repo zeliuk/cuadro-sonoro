@@ -703,21 +703,152 @@ Tras confirmar que el parpadeo era un artefacto de renderizado, se cambió la vi
 
 La v0.4.6 incluye este cambio junto con el doble framebuffer antidesgarro y el modo directo de v0.4.5. Verificación: `idf.py build` completó con ESP-IDF v5.5.5; binario v0.4.6 de 0x23d580 bytes, 85 % de la partición de aplicación libre. `git diff --check` pasó. La transición preparada se compiló, pero falta comprobar su aspecto y estabilidad física en la Waveshare.
 
+### QR musical con pulsación larga de BOOT — 29 de noviembre de 2026
+
+La prueba de placa v0.4.7 añade al botón integrado BOOT el gesto ya acordado para el botón 1: una pulsación corta selecciona el hueco 1 al soltar antes de 2 s; mantenerlo 2 s muestra el QR musical durante 20 s y suprimir la acción corta. Mientras se ve el QR se ignoran nuevas selecciones de los botones integrados. Al expirar el temporizador, la vista restaura la portada, loader o estado Firebase que se mostraba previamente. PWR conserva la selección corta del hueco 2. No se conecta ni utiliza el AW9523B externo y no hay reproducción de audio.
+
+Verificación: `source "$HOME/esp/esp-idf/export.sh"` e `idf.py build` pasaron con ESP-IDF v5.5.5; binario v0.4.7 de 0x23dba0 bytes, 85 % de la partición de aplicación libre. `git diff --check` pasó. Carlos cargó v0.4.7 en la Waveshare y confirmó que el QR aparece al mantener BOOT. Queda comprobar por separado la pulsación corta, duración visible de 20 s, retorno a la vista previa y que soltar tras el gesto largo no selecciona el hueco 1. También queda revisar loader y estabilidad visual, que aún no se han confirmado en las versiones posteriores a v0.4.1.
+
+### Reproducción MP3 con precarga inicial y caché de portadas — 29 de noviembre de 2026
+
+La versión v0.4.9 añade reproducción MP3 bajo demanda por el códec/altavoz de la Waveshare. Al recibir las selecciones de RTDB, una tarea de fondo intenta precargar los primeros 64 KiB de cada MP3 a PSRAM. Al pulsar un hueco, el decodificador consume ese prefijo y la petición HTTPS continúa con `Range: bytes=<prefijo>-`; si no hay prefijo válido, intenta la descarga secuencial completa sin almacenarla. No hay reproducción automática ni escritura Firebase. Los tres huecos tienen caché de portada JPEG independiente en PSRAM para evitar descargas al alternar si `image_key` no cambió.
+
+Verificación local: `source "$HOME/esp/esp-idf/export.sh" && cd firmware/esp32 && idf.py reconfigure && idf.py build` completó con ESP-IDF v5.5.5. Binario v0.4.9 de 0x2dc1a0 bytes; queda 81 % de la partición de aplicación libre. `git diff --check` pasó. No se ha flasheado ni probado audio, compatibilidad de Range de Firebase Storage, latencia de inicio, detención/cambio de canción ni caché en la Waveshare. La compilación no acredita funcionamiento físico. No intervienen AW9523B ni pulsadores externos.
+
+
+### Buffer de reproducción y recuperación temporal de RTDB — 30 de noviembre de 2026
+
+La v0.4.10 separa recepción HTTPS y decodificación/salida I2S con una cola de streaming de 128 KiB en PSRAM, para que las pausas de red no detengan inmediatamente la escritura de PCM. Al arrancar conserva la imagen decorativa y no elige por defecto el primer slot; tras leer RTDB prepara portadas y prefijos y espera la pulsación del usuario. El prefijo precargado se pone en la cola antes de iniciar el consumidor y la descarga del resto arranca en una tarea concurrente. El monitor registra que RTDB se leyó y cuándo termina la precarga de portadas, sin escribir identificadores ni respuestas remotas. Las selecciones cortas no vuelven a consultar RTDB; solo el sondeo periódico refresca el snapshot. Las lecturas periódicas esperan a que termine el audio y la precarga inicial no corre a la vez que la descarga de portadas. Ante un fallo temporal de RTDB se conserva la vista/selección anterior y se reintenta con espera incremental. Se añade log técnico con resultado HTTP y error ESP-IDF sin imprimir datos de Firebase.
+
+Verificación local: `source "$HOME/esp/esp-idf/export.sh" && cd firmware/esp32 && idf.py build` pasó con ESP-IDF 5.5.5. Binario v0.4.10 de 0x2dd880 bytes; 81 % de la partición de aplicación libre. `git diff --check` pasó. No se ha flasheado ni validado en la Waveshare: faltan calidad audible, continuidad del buffer, Range, cancelación/cambio de hueco y recuperación tras caída RTDB. No se ejecutaron suites de tests.
+
+### Corrección de reinicio durante la cancelación de audio — 30 de noviembre de 2026
+
+Carlos reportó un reinicio al parar el hueco 2: `tlsf_free` detectó un bloque ya liberado durante `vStreamBufferDeleteWithCaps`, después de fallar una conexión TLS RTDB. Se cambió el almacenamiento del stream buffer para alojar su estructura de control FreeRTOS en RAM interna y únicamente los 128 KiB de datos en PSRAM. La limpieza ahora usa la API de eliminación de buffers estáticos y libera explícitamente ambos bloques. Se eliminó el semáforo de terminación del HTTP: la tarea publica una marca atómica después de limpiar el cliente, y el consumidor espera esa marca antes de liberar el buffer. Se añadió además una validación de que el decodificador no reporte más bytes consumidos de los disponibles.
+
+En esta misma compilación se subió el volumen inicial del altavoz integrado del 12 % al 50 % a petición de Carlos.
+
+Verificación local: `source "$HOME/esp/esp-idf/export.sh" && cd firmware/esp32 && idf.py build` completó con ESP-IDF 5.5.5; binario 0x2dd7c0 bytes y 81 % libre. `git diff --check` pasó. No se conectó ni flasheó la placa; la causa se trata como hipótesis basada en la ruta de destrucción observada, pendiente de confirmar con repetidas pruebas físicas de reproducir, parar y cambiar de hueco, incluyendo una desconexión de red. El volumen real y la posible distorsión a 50 % también requieren escuchar la salida física.
+
+### Coordinación de vista, audio y peticiones de red — 30 de noviembre de 2026
+
+Carlos informó que la portada aparecía antes de oír el audio en algunos casos y que otras veces el sonido empezaba mientras seguía visible el loader. Se añadió una condición: la tarea de audio espera a que el hueco seleccionado tenga portada o un estado de error ya presentado. RTDB, descargas de portada, precarga MP3 y reproducción usan un mutex común para no ejecutar conexiones HTTPS/TLS a la vez. Se movió la espera de RTDB antes de comenzar una lectura de sondeo durante audio. Logs diferenciados muestran si existe prefijo MP3 precargado o se usa streaming completo.
+
+Verificación local: `source "$HOME/esp/esp-idf/export.sh" && cd firmware/esp32 && idf.py build` completó con ESP-IDF 5.5.5; binario 0x2ddc80 bytes, 81 % libre. `git diff --check` pasó. No hay validación física todavía. Esta fase queda pendiente de probar en la Waveshare: portada/error visible antes de que empiece el sonido, ausencia de loader retenido, tiempo hasta el primer audio con y sin prefijo, parada/cambio repetidos, heap estable y que no haya RTDB concurrente durante reproducción. No se añaden más funciones hasta revisar esos resultados.
+
+Después de esa compilación, Carlos pidió aumentar el volumen inicial al 70 %. Se cambió la constante y la guía. `idf.py build` volvió a pasar con ESP-IDF 5.5.5; binario 0x2ddc80 bytes, 81 % libre. `git diff --check` pasó. Queda pendiente escuchar la salida real para revisar distorsión.
+
+### Preparación local de huecos antes de habilitar selección — 30 de noviembre de 2026
+
+La v0.4.13 cambia la preparación de medios a una fase previa a habilitar los botones: lee la instantánea RTDB, guarda en RAM tipo/título/artista/claves de medios y URL de emisoras, descarga las portadas de todos los huecos y precarga hasta 64 KiB de cada canción en PSRAM. Una selección presenta la portada desde caché y comienza audio desde el prefijo; el resto sigue por HTTPS Range. La pulsación no provoca descarga de portada ni lectura RTDB. Se elimina la tarea de precarga tardía, y la preparación de nuevos snapshots vuelve a bloquear brevemente selecciones hasta terminar. Los huecos cuya precarga falla quedan registrados y usan streaming completo; no se detiene el arranque por un fallo parcial. La radio queda limitada a guardar sus metadatos/URL; reproducción pendiente.
+
+Verificación local: `source "$HOME/esp/esp-idf/export.sh" && cd firmware/esp32 && idf.py build` completó con ESP-IDF 5.5.5; binario 0x2de670 bytes y 81 % de partición libre. `git diff --check` pasó. No se ha flasheado ni probado en la Waveshare. Comprobar físicamente cuánto tarda la preparación al arrancar, que el log confirme prefijo para cada canción, que cambiar de hueco muestre al instante la portada local e inicie desde el prefijo, que las estaciones reporten URL guardada, y repetir parada/cambio revisando reinicios y errores de heap/TLS. No añadir el reproductor de radio hasta cerrar estos puntos.
+
+
+### Indicador de audio y ping al mostrar QR — 30 de noviembre de 2026
+
+La vista de una canción muestra «Preparando audio...» hasta que la primera escritura PCM al códec tiene éxito. Si falla la reproducción, muestra un error en vez de dejar el loader indefinidamente. Al aparecer el QR musical se agenda `GET /health` a Render, sin ID ni credenciales; se limita a una petición por minuto, no bloquea la pantalla y comparte el mutex HTTPS con el streaming. Si ya hay audio, espera a que termine antes de abrir TLS.
+
+Verificación local: `source "$HOME/esp/esp-idf/export.sh" && cd firmware/esp32 && idf.py build` pasó con ESP-IDF 5.5.5; binario 0x2df460 bytes, 81 % libre. `git diff --check` pasó. Prueba física pendiente: observar loader hasta primer sonido, confirmar error tras fallo de stream, mantener BOOT para abrir el QR y revisar en monitor `Enviando GET /health a Render` seguido de respuesta/error; comprobar que el ping no corte ni degrade el audio. HTTP 200 solo confirma la respuesta del endpoint en ese instante.
+
+
+### Reinicio de reproducción del mismo slot — 30 de noviembre de 2026
+
+La sesión de audio ahora comprueba una generación de solicitud además del índice del slot. Detener y seleccionar de nuevo el mismo índice invalida la descarga/decodificador anterior, evitando que una sesión vieja se confunda con la nueva y deje la vista esperando el callback de primer audio. El callback y la limpieza final solo afectan a la generación que inició esa reproducción.
+
+Verificación local: `source "$HOME/esp/esp-idf/export.sh" && cd firmware/esp32 && idf.py build` pasó con ESP-IDF 5.5.5; binario 0x2df5b0 bytes, 81 % libre. `git diff --check` pasó. Prueba física pendiente: seleccionar un slot, parar con el mismo botón, volver a seleccionarlo enseguida; confirmar que el loader desaparece al empezar el audio. Repetir varias veces y probar también el cambio a otro slot durante la cancelación.
+
+
+### Favicon de emisoras en el firmware — 30 de noviembre de 2026
+
+El firmware ahora lee el campo `favicon` de RTDB para `kind=station`, descarga el recurso bajo límites y reutiliza la caché de imágenes por slot; no trata `favicon` como `image_key` de Storage. El decodificador compartido del simulador se movió a `firmware/common/third_party`; la compilación ESP32 incluye solo JPEG y PNG y reserva su memoria temporal/salida en PSRAM. Se exige HTTPS y DNS IPv4 público, se limitan bytes/dimensiones y se bloquean redirecciones a destinos no HTTPS/públicos. Formatos no soportados y errores mantienen una vista informativa sin logo.
+
+Verificación firmware local: `source "$HOME/esp/esp-idf/export.sh" && cd firmware/esp32 && idf.py build` pasó con ESP-IDF 5.5.5; binario 0x2e6a70 bytes, 81 % libre. `git diff --check` pasó en esa revisión. Al reconstruir el simulador para verificar la ruta compartida, CMake lo configuró, pero la compilación se detuvo porque Apple Clang no encontró cabeceras C++ estándar (`<string>`, `<algorithm>`, `<cstdint>`); no es una prueba del simulador. Validación física pendiente con logos JPEG/PNG reales y URL ausente/formatos no compatibles. Audio de emisoras sigue sin implementación.
+
+
+### Reintento del favicon de radio y diagnóstico — 30 de noviembre de 2026
+
+Cuando la precarga no deja imagen en la caché, seleccionar una emisora muestra un loader y repite la descarga HTTPS. Los fallos informan en el monitor solo una categoría y el número de hueco, sin URL. Así se diferencia una URL rechazada por protocolo/DNS, un error de transporte/HTTP, tamaño, formato/dimensiones o memoria.
+
+Verificación local: `source "$HOME/esp/esp-idf/export.sh" && cd firmware/esp32 && idf.py build` pasó con ESP-IDF 5.5.5; binario 0x2e6f10 bytes, 81 % libre. `git diff --check` pasó. Validación física pendiente: flashear, seleccionar una emisora con favicon y revisar si se carga; si falla, copiar el log categorizado sin credenciales.
+
+
+### Stack overflow de sonoro_buttons al reintentar logo — 30 de noviembre de 2026
+
+El backtrace del log adjunto identifica el hook `vApplicationStackOverflowHook` y nombra la tarea `sonoro_buttons`. La precarga del favicon del slot 1 ya había fallado con `ESP_FAIL`; al seleccionar, esa tarea reintentaba DNS/HTTPS y la decodificación de la imagen con una pila de 3072 bytes. Se aumentó a 12288 bytes.
+
+Verificación local: `source "$HOME/esp/esp-idf/export.sh" && cd firmware/esp32 && idf.py build` pasó con ESP-IDF 5.5.5; binario 0x2e6f10 bytes, 81 % libre. `git diff --check` pasó. Prueba física pendiente: flashear, probar dos veces el slot 1 y comprobar que no hay reinicio; confirmar si el favicon carga o leer el nuevo motivo de error en monitor.
+
+
+### Redirección del favicon de radio — 30 de noviembre de 2026
+
+El log físico de v0.4.18 registra `ESP_FAIL` tanto al precargar como al volver a intentar el favicon del slot 1; TLS valida el host y RTDB termina correctamente. La lectura previa de `Location` usaba `esp_http_client_get_header`, que obtiene cabeceras de petición. v0.4.19 captura la cabecera de respuesta mediante `HTTP_EVENT_ON_HEADER`, conserva la comprobación HTTPS/DNS público y limita las redirecciones. Compilación ESP-IDF 5.5.5 pasada: binario 0x2e6f10 bytes, 81 % libre. `git diff --check` pasó. Prueba física pendiente.
+
+
+### Overflow de sonoro_firebase en v0.4.19 — 30 de noviembre de 2026
+
+El log adjunto muestra `A stack overflow in task sonoro_firebase` poco después de comenzar la precarga de medios, sin interacción. Después aparece un `StoreProhibited` en el procesamiento Wi-Fi. La hipótesis principal es que el segundo panic es consecuencia de la pila corrompida; no se puede confirmarlo solo con ese backtrace. Firebase comparte en una tarea la lectura RTDB y la decodificación PNG/JPEG; se aumenta la pila de 8192 a 24576 bytes en v0.4.20. `idf.py build` pasó con ESP-IDF 5.5.5: binario 0x2e6f00 bytes, 81 % libre; nueva prueba física pendiente.
+
+
+### Inicialización I2S compitiendo con TLS — 30 de noviembre de 2026
+
+En el primer intento de slot 2 con v0.4.20, el log registra fallo de reserva DMA (`allocate DMA buffer failed`) durante la apertura del códec, después de iniciar la solicitud HTTPS Range; el SDK cae en `LoadProhibited` al continuar esa apertura incompleta. Un arranque posterior llega a `Reproducción iniciada`, pero el log adjunto termina inmediatamente después y no confirma sonido ni fin del stream. v0.4.21 retiene el HTTPS Range hasta haber consumido el prefijo local y abierto/sacado PCM por I2S. Sin prefijo, descarga desde el comienzo. `idf.py build` pasó con ESP-IDF 5.5.5: binario 0x2e70c0 bytes, 81 % libre. `git diff --check` pasó; prueba física pendiente.
+
+
+### Confirmación del primer PCM — 30 de noviembre de 2026
+
+El log de v0.4.20 termina tras el mensaje de apertura del códec y no permite afirmar que se haya escrito PCM. v0.4.22 renombra ese hito a `Códec listo` y añade `Primer bloque PCM enviado al códec` únicamente después de un `esp_codec_dev_write` exitoso. El slot 1 contiene radio, cuyo audio está pendiente; el slot 2 contiene el MP3. `idf.py build` pasó con ESP-IDF 5.5.5: binario 0x2e7140 bytes, 81 % libre. `git diff --check` pasó; prueba física pendiente.
+
+
+### Regresión de audio `HTTP 0, ESP_OK` — 30 de noviembre de 2026
+
+Carlos reportó que v0.4.22 no reproduce la canción. El log muestra `Falló la reproducción ... (HTTP 0, ESP_OK)`: no se hizo una petición HTTP ni se recibió estado. El cambio de orden había aplazado el downloader hasta consumir el prefijo, pero el bucle terminaba en ese punto y no alcanzaba el bloque que inicia la tarea. v0.4.23 mantiene el bucle activo mientras el Range pendiente no haya arrancado. La radio sigue sin reproductor; no interpretar su vista/logo como reproducción implementada. `idf.py build` pasó con ESP-IDF 5.5.5: binario 0x2e7160 bytes, 81 % libre. `git diff --check` pasó; prueba física pendiente.
+
+
+### Reproducción directa de emisoras — 30 de noviembre de 2026
+
+El mensaje «El hueco 1 no contiene una canción MP3 reproducible» procedía de enviar cualquier selección sin `audio_key` al camino de canción. v0.4.24 clasifica `kind=station` y usa por separado la URL `url` y el códec `codec` guardados en RTDB. El reproductor abre streams HTTPS MP3 o AAC/AAC+, solicita no recibir metadatos ICY y los filtra si el servidor los envía. Hace una conexión breve para preparar 32 KiB y libera TLS antes de inicializar salida I2S; tras el primer PCM reconecta para mantener la emisora en vivo. Cambios de slot o parada cancelan la solicitud activa. MP3 de canciones sigue usando Storage y HTTP Range.
+
+Verificación local: `source "$HOME/esp/esp-idf/export.sh" && cd firmware/esp32 && idf.py build` pasó con ESP-IDF 5.5.5; binario 0x2e7ff0 bytes, 81 % libre. `git diff --check` pasó. No se ejecutó una prueba física ni se puede afirmar que la emisora de Carlos suene hasta cargar v0.4.24; validar slot 1, logs `Primer bloque PCM enviado al códec` y cambios/parada sin reinicios. Las URLs de stream requieren HTTPS y DNS IPv4 público; códecs no soportados dan error explícito.
+
+
+### Diagnóstico de loader al repetir emisora/canción — 30 de noviembre de 2026
+
+Carlos informa que la radio suena al primer intento, pero al volver a seleccionarla queda el loader; también reporta que el slot de canción no llega a sonar. Los logs aportados solo incluyen la parada del slot 2 y la siguiente solicitud, por lo que no muestran si la tarea de audio llega a arrancar, espera el mutex de red o inicia HTTPS. v0.4.25 añade logs de esas etapas, un límite de 10 s para esperar el mutex de red, otro de 30 s hasta el primer PCM y cancelación del downloader por fallo para que el loader no quede infinito y se pueda reintentar.
+
+En el Mac había un `idf.py -p /dev/cu.usbmodem14201 flash monitor` abierto mientras se compilaba. Ese monitor lee el puerto serie y no mantiene una tarea de reproducción en el ESP32; sí ocupa el puerto e impide abrir otro monitor o flashear hasta cerrarlo con Ctrl+C. La compilación ESP-IDF 5.5.5 pasó para v0.4.25; binario 0x2e8740 bytes, 81 % libre. `git diff --check` pasó. Falta flashear, probar canción y detener/reiniciar radio varias veces; recoger los nuevos logs de etapa si vuelve a fallar.
+
+
+### Cancelación real al cambiar de slot — 30 de noviembre de 2026
+
+El log de v0.4.25 demuestra la causa: la radio del hueco 1 envió su primer PCM, pero al seleccionar el hueco 2 no aparece «Reproductor ... finalizó» ni respuesta/cierre del downloader; la tarea de audio queda ocupada, y las solicitudes siguientes solo cambian la selección pendiente. En ESP-IDF, `esp_http_client_perform()` procesa el cuerpo completo de forma bloqueante; el callback `HTTP_EVENT_ON_DATA` no propaga su valor de retorno al lector HTTP, por lo que retornar `ESP_FAIL` desde ahí no cancela el stream. La documentación oficial ofrece el flujo explícito `open` → `fetch_headers` → `read` → `close`, que permite que la aplicación controle la lectura. v0.4.26 aplica ese flujo al MP3 y la radio, procesa bloques de 4096 bytes, comprueba cambio de generación/cancelación entre bloques y usa lecturas con timeout de 6 s. Al alcanzar la precarga de radio de 32 KiB, cierra la conexión antes de inicializar I2S; luego vuelve a abrir el stream en vivo.
+
+Verificación local: `source "$HOME/esp/esp-idf/export.sh" && cd firmware/esp32 && idf.py build` pasó con ESP-IDF 5.5.5; binario 0x2e8d70 bytes, 81 % libre. La prueba física posterior de Carlos con v0.4.26 confirmó radio, canción, primer PCM y alternancia repetida sin reinicio ni assert de heap. La v0.4.27 añade reintento de apertura TLS; su recuperación automática aún requiere validación física.
+
+
+### Reintento de fallo transitorio TLS al iniciar audio — 30 de noviembre de 2026
+
+El log físico de v0.4.26 muestra que radio y canción alternan varias veces y producen PCM, sin reinicio ni assert de heap. Una conexión de radio falla con `mbedtls_ssl_setup returned -0x7F00` (`MBEDTLS_ERR_SSL_ALLOC_FAILED`), que ESP-IDF presenta como `ESP_ERR_HTTP_CONNECT`; la siguiente pulsación conecta correctamente. La v0.4.27 añade un reintento de conexión por sesión, una vez que `esp_http_client_cleanup` libera los recursos del intento anterior, espera 350 ms y registra heap interno libre y bloque mayor. El reintento solo aplica a fallo de apertura; no oculta ni repite errores de estado HTTP, lectura, decodificación o cancelación. Los mensajes `i2s_channel_disable ... has not been enabled yet` y `Failed to decode aac frame, error:30` también aparecen en el log aunque el códec recibe PCM; quedan como observaciones secundarias. La imagen 512 × 512 del hueco 3 supera el límite actual de imagen.
+
+Verificación local: `env -u VIRTUAL_ENV -u PYTHONHOME -u PYTHONPATH bash -lc 'source "$HOME/esp/esp-idf/export.sh" && cd firmware/esp32 && idf.py build'` pasó con ESP-IDF 5.5.5; binario 0x2e8ec0 bytes, 81 % libre. `git diff --check` pasó. Verificación física pendiente solo para esta revisión: comprobar que el reintento TLS automático recupera una apertura fallida sin otra pulsación; la alternancia radio/canción, el primer PCM y la cancelación quedaron confirmados físicamente con v0.4.26.
+
+
 ### Normalización de logotipos de emisoras al guardar — 30 de noviembre de 2026
 
-Al seleccionar una emisora de Radio Browser, la web envía su `favicon` a `POST /stations`. El backend descarga solo ese recurso de imagen (nunca la URL del stream), valida HTTPS y destinos públicos también en redirecciones, limita descarga a 2 MiB y dimensiones a 4096 por lado y 4 194 304 píxeles, normaliza el primer fotograma a JPEG 480 × 480 sin recortar y lo publica en Storage. RTDB conserva la URL pública normalizada en `favicon` y `favicon_key` para que la limpieza retire el objeto al reemplazar la selección. Ante fallo de imagen/Storage guarda la emisora con el favicon de origen y devuelve `logo_normalized: false`; la web lo comunica. `favicon` ausente devuelve `null`. Se agregó el modelo de respuesta OpenAPI y se actualizaron guías API, web y API paso a paso.
+Al seleccionar una emisora de Radio Browser, la web envía su `favicon` a `POST /stations`. El backend descarga solo ese recurso de imagen (nunca la URL del stream), valida HTTPS y destinos públicos también en redirecciones, limita descarga a 2 MiB y dimensiones a 4096 por lado y 4 194 304 píxeles, recorta márgenes detectables y estira el primer fotograma a JPEG 480 × 480 antes de publicarlo en Storage. RTDB conserva la URL pública normalizada en `favicon` y `favicon_key` para que la limpieza retire el objeto al reemplazar la selección. Ante fallo de imagen/Storage guarda la emisora con el favicon de origen y devuelve `logo_normalized: false`; la web lo comunica. `favicon` ausente devuelve `null`. Se agregó el modelo de respuesta OpenAPI y se actualizaron guías API, web y API paso a paso.
 
-Verificación local: `python3 -m compileall -q backend`, `node --check web/app.js` y `git diff --check` pasaron. No se ejecutaron tests ni se usaron Firebase/URL externas; no se desplegó la API ni los estáticos. Pendiente probar descarga, normalización, limpieza y selección real con Storage y Waveshare. Para producción deben desplegarse ambos componentes.
+Pendiente validar con tests aislados de descarga/normalización/limpieza, comprobar compilación Python y sintaxis JS, y probar selección real con Storage y Waveshare. No se usaron Firebase ni URL externas durante esta implementación; no se desplegó la API ni los estáticos. Para producción deben desplegarse ambos componentes.
 
-### Vista previa y logo propio de emisoras — 30 de noviembre de 2026
 
-Al elegir una emisora, la web permite revisar el favicon antes de guardarlo y sustituirlo por un archivo PNG, JPEG, WebP o GIF de hasta 2 MiB. El backend recorta márgenes transparentes o fondos exteriores uniformes, mantiene el contenido y genera JPEG 480 × 480. Los errores se explican sin exponer URLs y no impiden guardar la emisora.
+### Vista previa, carga propia y recorte de logotipos — 30 de noviembre de 2026
 
-Comprobaciones locales: `python3 -m compileall -q backend`, `node --check web/app.js` y `git diff --check` pasaron. No se ejecutaron tests ni se accedió a Firebase; pendiente validar en móvil, con Storage real y en Waveshare. No desplegado.
+La web muestra una vista previa del logo de Radio Browser antes de guardar y permite cargar una imagen propia PNG/JPEG/WebP/GIF/SVG (máximo 2 MiB). La API recibe la imagen como Data URL acotada; si se elige un archivo propio tiene prioridad sobre `favicon`. CairoSVG rasteriza vectores con referencias externas bloqueadas; Pillow recorta margen transparente y fondos exteriores uniformes, luego estira el contenido a JPEG 480 × 480 para llenar el cuadrado aunque se deforme si no es cuadrado. Las descargas externas reintentan una vez errores HTTP 429/5xx y fallos de transporte; la API incluye `logo_warning` sin URL y la interfaz comunica el motivo. La emisora se guarda aunque la imagen no pueda normalizarse.
+
+Verificación local: compilar módulos Python, comprobar sintaxis de `web/app.js` y ejecutar `git diff --check`. No se ejecutan suites de tests ni servicios reales en esta fase. Pendiente comprobar la vista previa y selección de archivo en móvil, pruebas aisladas de bordes/transparencias/formatos, Firebase Storage y resultado físico en Waveshare. No desplegado.
 
 ### Relleno completo del cuadrado del logo — 1 de diciembre de 2026
 
-El conversor redimensiona la imagen directamente a 480 × 480 sin conservar proporción, para ocupar el área completa de pantalla. Se acepta la posible deformación para ampliar el logo. Comprobaciones locales de Python, sintaxis JS y `git diff --check` pasadas; pendiente validación visual con imágenes reales, Firebase Storage y Waveshare. No desplegado.
+Tras detectar y recortar márgenes, el conversor redimensiona la imagen directamente a 480 × 480 sin conservar proporción, con lo que ocupa el área completa de pantalla. Se acepta la posible deformación para ampliar el logo. Pendiente validación visual con imágenes de emisoras y prueba en la placa; no desplegado.
 
 ### Conversión segura de SVG de emisoras — 1 de diciembre de 2026
 

@@ -10,7 +10,7 @@
 
 namespace {
 constexpr char TAG[] = "sonoro_diag";
-constexpr char VERSION[] = "0.4.6-staged-screens";
+constexpr char VERSION[] = "0.4.27-audio-connect-retry";
 
 sonoro::View* view = nullptr;
 
@@ -25,7 +25,7 @@ void report_memory(const char* stage) {
 }
 
 extern "C" void app_main(void) {
-    ESP_LOGI(TAG, "Inicio Sonoro firmware %s (prueba Wi-Fi, RTDB, portada y selección)", VERSION);
+    ESP_LOGI(TAG, "Inicio Sonoro firmware %s (Firebase, portada, QR y MP3)", VERSION);
     report_memory("antes de pantalla");
     lv_display_t* display = bsp_display_start();
     if (!display) {
@@ -59,5 +59,5 @@ extern "C" void app_main(void) {
     report_memory("pantalla lista");
     ESP_LOGI(TAG, "Iniciando Wi-Fi y lecturas Firebase de solo lectura");
     sonoro_network_start(view);
-    ESP_LOGI(TAG, "Firmware %s listo; permite cambiar huecos, no reproduce audio ni escribe en Firebase", VERSION);
+    ESP_LOGI(TAG, "Firmware %s listo; el audio solo inicia al pulsar un hueco y no escribe en Firebase", VERSION);
 }

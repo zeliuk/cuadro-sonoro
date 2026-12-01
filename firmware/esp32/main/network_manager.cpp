@@ -4,6 +4,7 @@
 #include "bsp/esp32_s3_touch_lcd_4b.h"
 #include "sdkconfig.h"
 #include "sonoro_view.hpp"
+#include "audio_player.hpp"
 
 #include "cJSON.h"
 #include "esp_crt_bundle.h"
@@ -22,16 +23,21 @@
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
 #include "lwip/inet.h"
+#include "lwip/netdb.h"
 #include "lwip/sockets.h"
 #include "mbedtls/sha256.h"
 #include "jpeg_decoder.h"
+#include "stb_image.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 
 #include <array>
+#include <climits>
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <strings.h>
 #include <sys/time.h>
 #include <unistd.h>
 #include <string>
@@ -45,11 +51,15 @@ constexpr char NVS_WIFI_PASS[] = "wifi_pass";
 constexpr char NVS_AP_PASS[] = "setup_pass";
 constexpr EventBits_t WIFI_READY = BIT0;
 constexpr EventBits_t PORTAL_STOP = BIT1;
-constexpr EventBits_t SLOT_CHANGED = BIT2;
+constexpr EventBits_t AUDIO_REQUEST = BIT3;
+constexpr EventBits_t SLOTS_READY = BIT4;
+constexpr EventBits_t RENDER_HEALTH_PING = BIT5;
 constexpr uint32_t PWR_BUTTON_PIN = IO_EXPANDER_PIN_NUM_4;
+constexpr TickType_t BOOT_QR_HOLD_TIME = pdMS_TO_TICKS(2000);
 constexpr size_t HTTP_BODY_LIMIT = 2048;
 constexpr size_t RTDB_BODY_LIMIT = 24576;
 constexpr size_t COVER_BODY_LIMIT = 512 * 1024;
+constexpr size_t RADIO_IMAGE_BODY_LIMIT = 256 * 1024;
 constexpr char PORTAL_HTML[] = R"html(<!doctype html>
 <html lang="es"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta charset="utf-8"><title>Configurar Sonoro</title>
@@ -59,9 +69,26 @@ constexpr char PORTAL_HTML[] = R"html(<!doctype html>
 <script>const s=document.querySelector('#ssid'),m=document.querySelector('#message');async function scan(){m.textContent='Buscando redes…';try{const r=await fetch('/networks');if(!r.ok)throw 0;const a=await r.json();s.replaceChildren(...a.map(n=>{const o=document.createElement('option');o.value=n.ssid;o.textContent=n.ssid+(n.rssi?' ('+n.rssi+' dBm)':'');return o}));m.textContent=a.length?'Elige tu red.':'No se encontraron redes.'}catch{m.textContent='No se pudo buscar redes. Inténtalo otra vez.'}}document.querySelector('#refresh').onclick=scan;document.querySelector('#form').onsubmit=async e=>{e.preventDefault();m.textContent='Conectando…';try{const r=await fetch('/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ssid:s.value,password:document.querySelector('#password').value})});m.textContent=r.ok?'El cuadro está intentando conectarse. Mira su pantalla.':'No se pudo iniciar la conexión.'}catch{m.textContent='Se perdió la conexión con el portal. Mira la pantalla del cuadro.'}};scan();</script></html>)html";
 
 struct CoverSelection {
+    std::string kind;
     std::string image_key;
+    std::string audio_key;
+    std::string radio_url;
+    std::string radio_image_url;
+    std::string radio_codec;
     std::string title;
     std::string artist;
+};
+
+struct CoverCache {
+    std::string key;
+    uint8_t* pixels = nullptr;
+    lv_image_dsc_t image{};
+};
+
+struct AudioCache {
+    std::string key;
+    uint8_t* data = nullptr;
+    size_t size = 0;
 };
 
 sonoro::View* g_view = nullptr;
@@ -79,23 +106,33 @@ std::array<char, 33> g_candidate_ssid{};
 std::array<char, 65> g_candidate_password{};
 std::array<char, 33> g_ap_ssid{};
 std::array<char, 17> g_ap_password{};
-std::string g_loaded_cover_key;
 std::string g_rtdb_status;
-uint8_t* g_cover_pixels = nullptr;
-lv_image_dsc_t g_cover_image{};
+std::array<CoverCache, 3> g_cover_cache{};
+std::array<AudioCache, 3> g_audio_cache{};
+SemaphoreHandle_t g_audio_cache_mutex = nullptr;
 std::array<CoverSelection, 3> g_slots{};
+SemaphoreHandle_t g_slots_mutex = nullptr;
+SemaphoreHandle_t g_network_mutex = nullptr;
 std::atomic<int> g_selected_slot{-1};
-int g_displayed_slot = -1;
+std::atomic<int> g_audio_requested_slot{-1};
+std::atomic<uint32_t> g_audio_request_generation{0};
+std::atomic<int> g_displayed_slot{-1};
+std::atomic<int> g_view_ready_slot{-1};
+std::atomic<uint32_t> g_last_render_health_ping_ms{0};
+
+class NetworkGuard {
+public:
+    explicit NetworkGuard(TickType_t timeout = portMAX_DELAY) : locked_(g_network_mutex &&
+        xSemaphoreTake(g_network_mutex, timeout) == pdTRUE) {}
+    ~NetworkGuard() { if (locked_) xSemaphoreGive(g_network_mutex); }
+    explicit operator bool() const { return locked_; }
+private:
+    bool locked_;
+};
 
 void show_wifi_setup(const std::string& status = {}) {
     if (!g_view || !bsp_display_lock(pdMS_TO_TICKS(500))) return;
     g_view->showWifiSetup(g_ap_ssid.data(), g_ap_password.data(), status);
-    bsp_display_unlock();
-}
-
-void show_wifi_connecting(const char* ssid) {
-    if (!g_view || !bsp_display_lock(pdMS_TO_TICKS(500))) return;
-    g_view->showWifiConnecting(ssid);
     bsp_display_unlock();
 }
 
@@ -104,23 +141,92 @@ void show_firebase(const std::string& status, bool connected) {
     g_view->showFirebaseStatus(CONFIG_SONORO_FRAME_TOKEN, status, connected);
     g_cover_screen_visible = false;
     g_displayed_slot = -1;
+    g_view_ready_slot = -1;
+    bsp_display_unlock();
+}
+
+void show_idle() {
+    if (!g_view || !bsp_display_lock(pdMS_TO_TICKS(500))) return;
+    g_view->showIdle();
+    g_cover_screen_visible = false;
+    g_displayed_slot = -1;
+    g_view_ready_slot = -1;
     bsp_display_unlock();
 }
 
 void show_firebase_cover(int slot, const std::string& title, const std::string& artist) {
-    if (!g_view || !g_cover_pixels || !bsp_display_lock(pdMS_TO_TICKS(500))) return;
-    g_view->showFirebaseCover(CONFIG_SONORO_FRAME_TOKEN, slot + 1, title, artist, &g_cover_image);
+    if (!g_view || slot < 0 || slot >= static_cast<int>(g_cover_cache.size()) ||
+        !g_cover_cache[static_cast<size_t>(slot)].pixels ||
+        !bsp_display_lock(pdMS_TO_TICKS(500))) return;
+    g_view->showFirebaseCover(CONFIG_SONORO_FRAME_TOKEN, slot + 1, title, artist,
+                              &g_cover_cache[static_cast<size_t>(slot)].image);
     g_cover_screen_visible = true;
     g_displayed_slot = slot;
+    g_view_ready_slot = slot;
     bsp_display_unlock();
 }
 
-void show_firebase_loading(int slot) {
+void update_audio_indicator(int slot, const std::string& error = {}) {
+    if (!g_view || g_selected_slot.load() != slot || g_displayed_slot.load() != slot ||
+        !bsp_display_lock(pdMS_TO_TICKS(500))) return;
+    g_view->setFirebaseAudioLoading(false, error);
+    bsp_display_unlock();
+}
+
+struct AudioStartedContext {
+    int slot;
+    uint32_t generation;
+};
+
+void audio_started_callback(void* context) {
+    const auto* request = static_cast<AudioStartedContext*>(context);
+    if (g_audio_request_generation.load() == request->generation &&
+        g_audio_requested_slot.load() == request->slot) {
+        update_audio_indicator(request->slot);
+    }
+}
+
+void queue_render_health_ping() {
+    if (!g_events || !(xEventGroupGetBits(g_events) & WIFI_READY)) return;
+    const uint32_t now_ms = static_cast<uint32_t>(
+        xTaskGetTickCount() * portTICK_PERIOD_MS);
+    uint32_t previous = g_last_render_health_ping_ms.load();
+    while (previous == 0 || now_ms - previous >= 60000U) {
+        const uint32_t stored = now_ms ? now_ms : 1U;
+        if (g_last_render_health_ping_ms.compare_exchange_weak(previous, stored)) {
+            xEventGroupSetBits(g_events, RENDER_HEALTH_PING);
+            return;
+        }
+    }
+}
+
+void show_music_qr() {
     if (!g_view || !bsp_display_lock(pdMS_TO_TICKS(500))) return;
-    g_view->showFirebaseLoading(slot + 1);
+    g_view->showQr(true);
+    bsp_display_unlock();
+    queue_render_health_ping();
+    ESP_LOGI(TAG, "QR musical mostrado durante 20 segundos");
+}
+
+void show_empty_slot_qr() {
+    xSemaphoreTake(g_slots_mutex, portMAX_DELAY);
+    const bool all_empty = std::all_of(g_slots.begin(), g_slots.end(),
+        [](const CoverSelection& slot) { return slot.title.empty(); });
+    xSemaphoreGive(g_slots_mutex);
+    if (!g_view || !bsp_display_lock(pdMS_TO_TICKS(500))) return;
+    g_view->showQr(!all_empty);
     g_cover_screen_visible = false;
     g_displayed_slot = -1;
+    g_view_ready_slot = -1;
     bsp_display_unlock();
+    queue_render_health_ping();
+}
+
+bool music_qr_visible() {
+    if (!g_view || !bsp_display_lock(pdMS_TO_TICKS(100))) return false;
+    const bool visible = g_view->mode() == sonoro::View::Mode::Qr;
+    bsp_display_unlock();
+    return visible;
 }
 
 bool load_credentials() {
@@ -377,6 +483,15 @@ struct HttpBody {
     bool too_large = false;
 };
 
+struct RadioImageBody {
+    uint8_t* data = nullptr;
+    size_t size = 0;
+    size_t capacity = 0;
+    bool too_large = false;
+    bool redirect_location_seen = false;
+    std::string redirect_url;
+};
+
 esp_err_t collect_http_body(esp_http_client_event_t* event) {
     if (event->event_id == HTTP_EVENT_ON_DATA && event->data && event->data_len > 0) {
         auto* body = static_cast<HttpBody*>(event->user_data);
@@ -386,6 +501,38 @@ esp_err_t collect_http_body(esp_http_client_event_t* event) {
         }
         body->data.append(static_cast<const char*>(event->data), static_cast<size_t>(event->data_len));
     }
+    return ESP_OK;
+}
+
+esp_err_t collect_radio_image(esp_http_client_event_t* event) {
+    auto* body = static_cast<RadioImageBody*>(event->user_data);
+    if (event->event_id == HTTP_EVENT_ON_HEADER && event->header_key && event->header_value &&
+        strcasecmp(event->header_key, "Location") == 0) {
+        body->redirect_url = event->header_value;
+        body->redirect_location_seen = true;
+        return ESP_OK;
+    }
+    if (event->event_id != HTTP_EVENT_ON_DATA || !event->data || event->data_len <= 0) return ESP_OK;
+    const size_t incoming = static_cast<size_t>(event->data_len);
+    if (incoming > RADIO_IMAGE_BODY_LIMIT - std::min(body->size, RADIO_IMAGE_BODY_LIMIT)) {
+        body->too_large = true;
+        return ESP_FAIL;
+    }
+    const size_t needed = body->size + incoming;
+    if (needed > body->capacity) {
+        const size_t capacity = std::min(RADIO_IMAGE_BODY_LIMIT,
+            std::max(needed, body->capacity ? body->capacity * 2 : size_t{4096}));
+        auto* expanded = static_cast<uint8_t*>(heap_caps_realloc(
+            body->data, capacity, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (!expanded) {
+            body->too_large = true;
+            return ESP_ERR_NO_MEM;
+        }
+        body->data = expanded;
+        body->capacity = capacity;
+    }
+    std::memcpy(body->data + body->size, event->data, incoming);
+    body->size = needed;
     return ESP_OK;
 }
 
@@ -418,6 +565,8 @@ std::string url_encode(const std::string& value) {
 
 bool read_cover(const std::string& image_key, const std::string& hash,
                 uint8_t*& pixels, lv_image_dsc_t& image) {
+    NetworkGuard network_guard;
+    if (!network_guard) return false;
     const std::string expected_prefix = "private/frames/" + hash + "/";
     if (image_key.rfind(expected_prefix, 0) != 0 ||
         !(image_key.size() >= 4 && image_key.compare(image_key.size() - 4, 4, ".jpg") == 0) ||
@@ -477,7 +626,185 @@ bool read_cover(const std::string& image_key, const std::string& hash,
     return true;
 }
 
+bool public_ipv4_address(uint32_t address) {
+    const uint32_t ip = ntohl(address);
+    const uint8_t a = static_cast<uint8_t>(ip >> 24);
+    const uint8_t b = static_cast<uint8_t>(ip >> 16);
+    return a != 0 && a != 10 && a != 127 && a < 224 &&
+           !(a == 100 && b >= 64 && b <= 127) &&
+           !(a == 169 && b == 254) &&
+           !(a == 172 && b >= 16 && b <= 31) &&
+           !(a == 192 && b == 168) &&
+           !(a == 198 && (b == 18 || b == 19));
+}
+
+bool valid_public_https_image_url(const std::string& url) {
+    constexpr char HTTPS_PREFIX[] = "https://";
+    if (url.size() <= sizeof(HTTPS_PREFIX) - 1 || url.size() > 1000 ||
+        url.compare(0, sizeof(HTTPS_PREFIX) - 1, HTTPS_PREFIX) != 0 ||
+        url.find_first_of(" \t\r\n#") != std::string::npos) return false;
+    const size_t authority_start = sizeof(HTTPS_PREFIX) - 1;
+    const size_t authority_end = url.find_first_of("/?", authority_start);
+    std::string authority = url.substr(authority_start,
+        (authority_end == std::string::npos ? url.size() : authority_end) - authority_start);
+    if (authority.empty() || authority.find('@') != std::string::npos) return false;
+    const size_t port = authority.find(':');
+    const std::string host = authority.substr(0, port);
+    if (host.empty() || host.find('[') != std::string::npos) return false;
+
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* addresses = nullptr;
+    if (getaddrinfo(host.c_str(), nullptr, &hints, &addresses) != 0 || !addresses) return false;
+    bool has_public_address = false;
+    bool only_public_addresses = true;
+    for (addrinfo* address = addresses; address; address = address->ai_next) {
+        if (address->ai_family != AF_INET || !address->ai_addr) continue;
+        const auto* ipv4 = reinterpret_cast<const sockaddr_in*>(address->ai_addr);
+        const bool is_public = public_ipv4_address(ipv4->sin_addr.s_addr);
+        has_public_address = has_public_address || is_public;
+        only_public_addresses = only_public_addresses && is_public;
+    }
+    freeaddrinfo(addresses);
+    return has_public_address && only_public_addresses;
+}
+
+bool read_radio_image(const std::string& image_url, uint8_t*& pixels,
+                      lv_image_dsc_t& image, const char** failure = nullptr) {
+    pixels = nullptr;
+    NetworkGuard network_guard;
+    if (!network_guard) {
+        if (failure) *failure = "acceso de red ocupado";
+        return false;
+    }
+    if (!valid_public_https_image_url(image_url)) {
+        if (failure) *failure = "URL no HTTPS, DNS IPv4 o destino no público";
+        return false;
+    }
+
+    RadioImageBody body{};
+    esp_http_client_config_t config{};
+    config.url = image_url.c_str();
+    config.event_handler = collect_radio_image;
+    config.user_data = &body;
+    config.timeout_ms = 12000;
+    config.crt_bundle_attach = esp_crt_bundle_attach;
+    config.buffer_size = 2048;
+    config.disable_auto_redirect = true;
+    config.addr_type = HTTP_ADDR_TYPE_INET;
+    esp_http_client_handle_t client = esp_http_client_init(&config);
+    if (!client) {
+        if (failure) *failure = "no se pudo crear el cliente HTTP";
+        return false;
+    }
+    esp_err_t request_result = ESP_FAIL;
+    int http_status = 0;
+    for (int redirect = 0; redirect <= 3; ++redirect) {
+        body.redirect_url.clear();
+        body.redirect_location_seen = false;
+        request_result = esp_http_client_perform(client);
+        http_status = esp_http_client_get_status_code(client);
+        if (request_result != ESP_OK || (http_status < 300 || http_status >= 400)) break;
+        if (redirect == 3 || !body.redirect_location_seen ||
+            !valid_public_https_image_url(body.redirect_url) ||
+            esp_http_client_set_redirection(client) != ESP_OK) {
+            request_result = ESP_FAIL;
+            break;
+        }
+        heap_caps_free(body.data);
+        body.data = nullptr;
+        body.size = 0;
+        body.capacity = 0;
+        body.too_large = false;
+    }
+    esp_http_client_cleanup(client);
+    if (request_result != ESP_OK || body.too_large || http_status != 200 || body.size == 0) {
+        heap_caps_free(body.data);
+        if (failure) *failure = body.too_large ? "imagen supera 256 KiB" :
+            http_status >= 300 && http_status < 400 && !body.redirect_location_seen
+                ? "redirección sin cabecera Location" :
+            request_result != ESP_OK ? esp_err_to_name(request_result) :
+            http_status != 200 ? "respuesta HTTP no válida" : "respuesta vacía";
+        return false;
+    }
+
+    int width = 0;
+    int height = 0;
+    int source_components = 0;
+    if (body.size > static_cast<size_t>(INT_MAX) ||
+        !stbi_info_from_memory(body.data, static_cast<int>(body.size),
+                               &width, &height, &source_components) ||
+        width <= 0 || height <= 0 || width > 512 || height > 512) {
+        heap_caps_free(body.data);
+        if (failure) *failure = "formato no compatible o dimensiones fuera de límite (512 x 512)";
+        return false;
+    }
+    int decoded_width = 0;
+    int decoded_height = 0;
+    int decoded_components = 0;
+    stbi_uc* rgba = stbi_load_from_memory(body.data, static_cast<int>(body.size),
+        &decoded_width, &decoded_height, &decoded_components, 4);
+    heap_caps_free(body.data);
+    if (!rgba || decoded_width != width || decoded_height != height) {
+        stbi_image_free(rgba);
+        if (failure) *failure = "falló la decodificación PNG/JPEG";
+        return false;
+    }
+
+    const size_t pixel_count = static_cast<size_t>(width) * height;
+    const size_t output_size = pixel_count * 2;
+    pixels = static_cast<uint8_t*>(heap_caps_malloc(output_size,
+        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!pixels) {
+        stbi_image_free(rgba);
+        if (failure) *failure = "PSRAM insuficiente para la imagen";
+        return false;
+    }
+    for (size_t index = 0; index < pixel_count; ++index) {
+        const uint8_t alpha = rgba[index * 4 + 3];
+        const uint8_t red = static_cast<uint8_t>((rgba[index * 4] * alpha + 0xee * (255 - alpha)) / 255);
+        const uint8_t green = static_cast<uint8_t>((rgba[index * 4 + 1] * alpha + 0xe5 * (255 - alpha)) / 255);
+        const uint8_t blue = static_cast<uint8_t>((rgba[index * 4 + 2] * alpha + 0xda * (255 - alpha)) / 255);
+        const uint16_t rgb565 = static_cast<uint16_t>(((red >> 3) << 11) |
+            ((green >> 2) << 5) | (blue >> 3));
+        pixels[index * 2] = static_cast<uint8_t>(rgb565 & 0xff);
+        pixels[index * 2 + 1] = static_cast<uint8_t>(rgb565 >> 8);
+    }
+    stbi_image_free(rgba);
+    image = {};
+    image.header.magic = LV_IMAGE_HEADER_MAGIC;
+    image.header.cf = LV_COLOR_FORMAT_RGB565;
+    image.header.w = static_cast<uint32_t>(width);
+    image.header.h = static_cast<uint32_t>(height);
+    image.header.stride = static_cast<uint32_t>(width * 2);
+    image.data_size = output_size;
+    image.data = pixels;
+    return true;
+}
+
+std::string image_cache_key(const CoverSelection& selection) {
+    if (selection.kind == "station") {
+        return selection.radio_image_url.empty() ? std::string{} : "radio:" + selection.radio_image_url;
+    }
+    return selection.image_key;
+}
+
+bool read_selection_image(const CoverSelection& selection, const std::string& hash,
+                          uint8_t*& pixels, lv_image_dsc_t& image,
+                          const char** failure = nullptr) {
+    if (selection.kind == "station") {
+        return read_radio_image(selection.radio_image_url, pixels, image, failure);
+    }
+    return read_cover(selection.image_key, hash, pixels, image);
+}
+
 bool read_rtdb(std::array<CoverSelection, 3>& covers, std::string& status) {
+    NetworkGuard network_guard;
+    if (!network_guard) {
+        status = "No se pudo reservar el acceso de red.";
+        return false;
+    }
     const std::string database_url = CONFIG_SONORO_FIREBASE_DATABASE_URL;
     const std::string identifier = CONFIG_SONORO_FRAME_TOKEN;
     if (database_url.rfind("https://", 0) != 0 || identifier.empty()) {
@@ -510,6 +837,9 @@ bool read_rtdb(std::array<CoverSelection, 3>& covers, std::string& status) {
     const int http_status = esp_http_client_get_status_code(client);
     esp_http_client_cleanup(client);
     if (request_result != ESP_OK || body.too_large || http_status != 200) {
+        ESP_LOGW(TAG, "RTDB GET falló: %s, HTTP %d, bytes=%u, límite=%d",
+                 esp_err_to_name(request_result), http_status,
+                 static_cast<unsigned>(body.data.size()), body.too_large);
         status = "No se pudo leer RTDB. Se volverá a intentar.";
         return false;
     }
@@ -536,6 +866,7 @@ bool read_rtdb(std::array<CoverSelection, 3>& covers, std::string& status) {
         const cJSON* title = cJSON_GetObjectItemCaseSensitive(slot, "title");
         const cJSON* kind = cJSON_GetObjectItemCaseSensitive(slot, "kind");
         const cJSON* image_key = cJSON_GetObjectItemCaseSensitive(slot, "image_key");
+        const cJSON* audio_key = cJSON_GetObjectItemCaseSensitive(slot, "audio_key");
         if (!cJSON_IsString(title) || !title->valuestring) continue;
         ++count;
         if (!titles.empty()) titles += "\n";
@@ -543,10 +874,23 @@ bool read_rtdb(std::array<CoverSelection, 3>& covers, std::string& status) {
         covers[i].title = title->valuestring;
         const cJSON* artist = cJSON_GetObjectItemCaseSensitive(slot, "artist");
         if (cJSON_IsString(artist) && artist->valuestring) covers[i].artist = artist->valuestring;
-        const bool song_kind = !kind ||
-            (cJSON_IsString(kind) && kind->valuestring && std::strcmp(kind->valuestring, "song") == 0);
+        covers[i].kind = cJSON_IsString(kind) && kind->valuestring ? kind->valuestring : "song";
+        const bool song_kind = covers[i].kind == "song";
         if (song_kind && cJSON_IsString(image_key) && image_key->valuestring) {
             covers[i].image_key = image_key->valuestring;
+        }
+        if (song_kind && cJSON_IsString(audio_key) && audio_key->valuestring) {
+            covers[i].audio_key = audio_key->valuestring;
+        }
+        if (covers[i].kind == "station") {
+            const cJSON* url = cJSON_GetObjectItemCaseSensitive(slot, "url");
+            if (cJSON_IsString(url) && url->valuestring) covers[i].radio_url = url->valuestring;
+            const cJSON* codec = cJSON_GetObjectItemCaseSensitive(slot, "codec");
+            if (cJSON_IsString(codec) && codec->valuestring) covers[i].radio_codec = codec->valuestring;
+            const cJSON* favicon = cJSON_GetObjectItemCaseSensitive(slot, "favicon");
+            if (cJSON_IsString(favicon) && favicon->valuestring) {
+                covers[i].radio_image_url = favicon->valuestring;
+            }
         }
     }
     cJSON_Delete(slots);
@@ -558,18 +902,23 @@ bool read_rtdb(std::array<CoverSelection, 3>& covers, std::string& status) {
 void show_selected_slot() {
     const int slot = g_selected_slot.load();
     if (slot < 0 || slot >= static_cast<int>(g_slots.size())) {
-        show_firebase(g_rtdb_status, true);
+        show_idle();
         return;
     }
     const CoverSelection& selection = g_slots[static_cast<size_t>(slot)];
-    if (selection.image_key.empty()) {
+    const std::string image_key = image_cache_key(selection);
+    if (image_key.empty()) {
         const std::string detail = selection.title.empty()
             ? "El hueco " + std::to_string(slot + 1) + " está vacío."
-            : "El hueco " + std::to_string(slot + 1) + " no tiene portada descargable.";
+            : selection.kind == "station"
+                ? "La emisora no tiene logotipo disponible."
+                : "El hueco " + std::to_string(slot + 1) + " no tiene portada descargable.";
         show_firebase(detail, true);
+        g_view_ready_slot = slot;
         return;
     }
-    if (selection.image_key == g_loaded_cover_key && g_cover_pixels) {
+    CoverCache& cache = g_cover_cache[static_cast<size_t>(slot)];
+    if (image_key == cache.key && cache.pixels) {
         if (!g_cover_screen_visible || g_displayed_slot != slot) {
             show_firebase_cover(slot, selection.title, selection.artist);
         }
@@ -579,9 +928,12 @@ void show_selected_slot() {
     uint8_t* pixels = nullptr;
     lv_image_dsc_t image{};
     const std::string hash = frame_hash(CONFIG_SONORO_FRAME_TOKEN);
-    if (!read_cover(selection.image_key, hash, pixels, image)) {
+    if (!read_selection_image(selection, hash, pixels, image)) {
         if (g_selected_slot.load() != slot) return;
-        show_firebase("No se pudo cargar la portada del hueco " + std::to_string(slot + 1) + ".", true);
+        show_firebase(selection.kind == "station"
+            ? "No se pudo cargar el logotipo de la emisora."
+            : "No se pudo cargar la portada del hueco " + std::to_string(slot + 1) + ".", true);
+        g_view_ready_slot = slot;
         return;
     }
     if (g_selected_slot.load() != slot) {
@@ -592,54 +944,456 @@ void show_selected_slot() {
         heap_caps_free(pixels);
         return;
     }
-    uint8_t* previous_pixels = g_cover_pixels;
-    g_cover_pixels = pixels;
-    g_cover_image = image;
+    uint8_t* previous_pixels = cache.pixels;
+    cache.pixels = pixels;
+    cache.image = image;
+    cache.key = image_key;
     g_view->showFirebaseCover(CONFIG_SONORO_FRAME_TOKEN, slot + 1,
-                              selection.title, selection.artist, &g_cover_image);
+                              selection.title, selection.artist, &cache.image);
     g_cover_screen_visible = true;
     g_displayed_slot = slot;
+    g_view_ready_slot = slot;
     bsp_display_unlock();
-    g_loaded_cover_key = selection.image_key;
     if (previous_pixels) heap_caps_free(previous_pixels);
 }
 
+bool show_prepared_slot(int slot) {
+    if (slot < 0 || slot >= static_cast<int>(g_slots.size()) || !g_view) return false;
+    xSemaphoreTake(g_slots_mutex, portMAX_DELAY);
+    const CoverSelection selection = g_slots[static_cast<size_t>(slot)];
+    xSemaphoreGive(g_slots_mutex);
+
+    if (!bsp_display_lock(pdMS_TO_TICKS(500))) return false;
+    if (selection.kind == "station") {
+        const std::string key = image_cache_key(selection);
+        CoverCache& cache = g_cover_cache[static_cast<size_t>(slot)];
+        if (!key.empty() && (cache.key != key || !cache.pixels)) {
+            g_view->showFirebaseLoading(slot + 1, CONFIG_SONORO_FRAME_TOKEN);
+            g_cover_screen_visible = false;
+            g_displayed_slot = slot;
+            bsp_display_unlock();
+
+            uint8_t* pixels = nullptr;
+            lv_image_dsc_t image{};
+            const char* failure = nullptr;
+            const std::string hash = frame_hash(CONFIG_SONORO_FRAME_TOKEN);
+            if (read_selection_image(selection, hash, pixels, image, &failure) &&
+                g_selected_slot.load() == slot) {
+                if (cache.pixels) heap_caps_free(cache.pixels);
+                cache.key = key;
+                cache.pixels = pixels;
+                cache.image = image;
+                ESP_LOGI(TAG, "Logo de emisora del hueco %d cargado al seleccionarlo", slot + 1);
+            } else {
+                heap_caps_free(pixels);
+                ESP_LOGW(TAG, "Logotipo de emisora del hueco %d no disponible: %s",
+                         slot + 1, failure ? failure : "el slot cambió durante la descarga");
+            }
+            if (!bsp_display_lock(pdMS_TO_TICKS(500))) return false;
+        }
+        if (!key.empty() && cache.key == key && cache.pixels) {
+            g_view->showFirebaseCover(CONFIG_SONORO_FRAME_TOKEN, slot + 1,
+                selection.title, "Radio en directo", &cache.image, true);
+            g_cover_screen_visible = true;
+        } else {
+            g_view->showFirebaseStatus(CONFIG_SONORO_FRAME_TOKEN,
+                selection.radio_url.empty()
+                    ? "La emisora no tiene una URL guardada."
+                    : "Conectando con la emisora…", true);
+            g_cover_screen_visible = false;
+        }
+    } else {
+        const CoverCache& cache = g_cover_cache[static_cast<size_t>(slot)];
+        if (!selection.image_key.empty() && cache.key == selection.image_key && cache.pixels) {
+            g_view->showFirebaseCover(CONFIG_SONORO_FRAME_TOKEN, slot + 1,
+                selection.title, selection.artist, &cache.image,
+                !selection.audio_key.empty());
+            g_cover_screen_visible = true;
+        } else {
+            if (!selection.audio_key.empty()) {
+                g_view->showFirebaseLoading(slot + 1, CONFIG_SONORO_FRAME_TOKEN);
+            }
+            else g_view->showFirebaseStatus(CONFIG_SONORO_FRAME_TOKEN,
+                "La portada del hueco " + std::to_string(slot + 1) +
+                " no quedó disponible en memoria.", true);
+            g_cover_screen_visible = false;
+        }
+    }
+    g_displayed_slot = slot;
+    g_view_ready_slot = slot;
+    bsp_display_unlock();
+    return true;
+}
+
+void preload_cover(int slot, const std::string& hash) {
+    if (slot < 0 || slot >= static_cast<int>(g_slots.size())) return;
+    const CoverSelection& selection = g_slots[static_cast<size_t>(slot)];
+    const std::string key = image_cache_key(selection);
+    if (key.empty()) return;
+    CoverCache& cache = g_cover_cache[static_cast<size_t>(slot)];
+    if (cache.key == key && cache.pixels) return;
+    uint8_t* pixels = nullptr;
+    lv_image_dsc_t image{};
+    const char* failure = nullptr;
+    if (!read_selection_image(selection, hash, pixels, image, &failure)) {
+        ESP_LOGW(TAG, "No se pudo precargar la imagen del hueco %d: %s", slot + 1,
+                 failure ? failure : "error de lectura");
+        return;
+    }
+    uint8_t* previous = cache.pixels;
+    cache.pixels = pixels;
+    cache.image = image;
+    cache.key = key;
+    if (previous) heap_caps_free(previous);
+    ESP_LOGI(TAG, "Imagen del hueco %d guardada en caché", slot + 1);
+}
+
+void preload_other_covers() {
+    const std::string hash = frame_hash(CONFIG_SONORO_FRAME_TOKEN);
+    const int selected = g_selected_slot.load();
+    for (int slot = 0; slot < static_cast<int>(g_slots.size()); ++slot) {
+        if (slot == selected) continue;
+        preload_cover(slot, hash);
+    }
+}
+
+bool same_slots(const std::array<CoverSelection, 3>& left,
+                const std::array<CoverSelection, 3>& right) {
+    for (size_t i = 0; i < left.size(); ++i) {
+        if (left[i].kind != right[i].kind || left[i].title != right[i].title ||
+            left[i].artist != right[i].artist || left[i].image_key != right[i].image_key ||
+            left[i].audio_key != right[i].audio_key || left[i].radio_url != right[i].radio_url ||
+            left[i].radio_image_url != right[i].radio_image_url ||
+            left[i].radio_codec != right[i].radio_codec) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void discard_obsolete_media_cache() {
+    for (size_t slot = 0; slot < g_slots.size(); ++slot) {
+        const CoverSelection selection = g_slots[slot];
+        CoverCache& cover = g_cover_cache[slot];
+        if (cover.pixels && cover.key != image_cache_key(selection)) {
+            heap_caps_free(cover.pixels);
+            cover = {};
+        }
+
+        xSemaphoreTake(g_audio_cache_mutex, portMAX_DELAY);
+        AudioCache& audio = g_audio_cache[slot];
+        uint8_t* old_data = nullptr;
+        if (audio.key != selection.audio_key) {
+            old_data = audio.data;
+            audio = {};
+        }
+        xSemaphoreGive(g_audio_cache_mutex);
+        if (old_data) heap_caps_free(old_data);
+    }
+}
+
+size_t preload_audio_prefixes() {
+    const std::string hash = frame_hash(CONFIG_SONORO_FRAME_TOKEN);
+    size_t streaming_only_slots = 0;
+    for (int slot = 0; slot < static_cast<int>(g_slots.size()); ++slot) {
+        xSemaphoreTake(g_slots_mutex, portMAX_DELAY);
+        const CoverSelection selection = g_slots[static_cast<size_t>(slot)];
+        xSemaphoreGive(g_slots_mutex);
+        if (selection.kind == "station") {
+            if (!selection.radio_url.empty()) {
+                ESP_LOGI(TAG, "URL de emisora del hueco %d guardada en memoria", slot + 1);
+            }
+            continue;
+        }
+        if (selection.audio_key.empty()) continue;
+
+        xSemaphoreTake(g_audio_cache_mutex, portMAX_DELAY);
+        AudioCache& cache = g_audio_cache[static_cast<size_t>(slot)];
+        const bool already_cached = cache.key == selection.audio_key && cache.data && cache.size;
+        uint8_t* obsolete = nullptr;
+        if (!already_cached && cache.key != selection.audio_key) {
+            obsolete = cache.data;
+            cache = {};
+        }
+        xSemaphoreGive(g_audio_cache_mutex);
+        if (obsolete) heap_caps_free(obsolete);
+        if (already_cached) {
+            ESP_LOGI(TAG, "Prefijo MP3 del hueco %d ya está en memoria", slot + 1);
+            continue;
+        }
+
+        uint8_t* data = nullptr;
+        size_t size = 0;
+        bool prefetched = false;
+        {
+            NetworkGuard network_guard;
+            prefetched = network_guard && sonoro::prefetch_storage_mp3(
+                CONFIG_SONORO_FIREBASE_STORAGE_BUCKET, selection.audio_key, hash, slot,
+                g_audio_requested_slot, data, size);
+        }
+        if (!prefetched) {
+            ++streaming_only_slots;
+            ESP_LOGW(TAG, "No se pudo preparar el prefijo MP3 del hueco %d; se usará streaming",
+                     slot + 1);
+            continue;
+        }
+
+        xSemaphoreTake(g_audio_cache_mutex, portMAX_DELAY);
+        cache.key = selection.audio_key;
+        cache.data = data;
+        cache.size = size;
+        xSemaphoreGive(g_audio_cache_mutex);
+        ESP_LOGI(TAG, "Prefijo MP3 del hueco %d preparado (%u bytes)", slot + 1,
+                 static_cast<unsigned>(size));
+    }
+    return streaming_only_slots;
+}
+
 void firebase_task(void*) {
+    bool have_snapshot = false;
+    uint32_t retry_seconds = 5;
     while (true) {
         xEventGroupWaitBits(g_events, WIFI_READY, pdFALSE, pdTRUE, portMAX_DELAY);
+        // Do not compete with Storage playback for TLS/heap, especially when a
+        // poll deadline expires while a song is already playing.
+        while (g_audio_requested_slot.load() != -1) vTaskDelay(pdMS_TO_TICKS(100));
         std::string status;
         std::array<CoverSelection, 3> slots{};
         const bool connected = read_rtdb(slots, status);
         if (!connected) {
-            show_firebase(status, false);
-        } else {
-            g_slots = std::move(slots);
-            g_rtdb_status = status;
-            int selected = g_selected_slot.load();
-            if (selected < 0 || selected >= static_cast<int>(g_slots.size()) ||
-                g_slots[static_cast<size_t>(selected)].title.empty()) {
-                selected = -1;
-                for (size_t i = 0; i < g_slots.size(); ++i) {
-                    if (!g_slots[i].title.empty()) {
-                        selected = static_cast<int>(i);
-                        break;
-                    }
-                }
-                g_selected_slot.store(selected);
+            if (!have_snapshot) {
+                ESP_LOGW(TAG, "RTDB aún no disponible; se mantiene la portada decorativa: %s", status.c_str());
+                show_idle();
             }
-            if (g_slots[0].title.empty() && g_slots[1].title.empty() && g_slots[2].title.empty()) {
-                show_firebase(status, true);
+            else ESP_LOGW(TAG, "RTDB temporalmente no disponible; se conserva la última selección cargada");
+        } else {
+            std::array<CoverSelection, 3> current_slots{};
+            xSemaphoreTake(g_slots_mutex, portMAX_DELAY);
+            current_slots = g_slots;
+            xSemaphoreGive(g_slots_mutex);
+
+            const bool changed = !have_snapshot || !same_slots(current_slots, slots);
+            have_snapshot = true;
+            retry_seconds = 5;
+            if (changed) {
+                // Gate button events for the short interval in which this new
+                // snapshot and all of its local media are being prepared.
+                xSemaphoreTake(g_slots_mutex, portMAX_DELAY);
+                xEventGroupClearBits(g_events, SLOTS_READY);
+                xSemaphoreGive(g_slots_mutex);
+                while (g_audio_requested_slot.load() != -1) vTaskDelay(pdMS_TO_TICKS(100));
+
+                ESP_LOGI(TAG, "RTDB cambió; preparando datos, portadas y prefijos de audio");
+                xSemaphoreTake(g_slots_mutex, portMAX_DELAY);
+                g_slots = std::move(slots);
+                g_rtdb_status = status;
+                int selected = g_selected_slot.load();
+                if (selected >= static_cast<int>(g_slots.size()) ||
+                    (selected >= 0 && g_slots[static_cast<size_t>(selected)].title.empty())) {
+                    selected = -1;
+                    g_selected_slot.store(selected);
+                }
+                xSemaphoreGive(g_slots_mutex);
+
+                if (selected < 0) show_idle();
+                else show_selected_slot();
+                discard_obsolete_media_cache();
+                preload_other_covers();
+                const size_t streaming_only_slots = preload_audio_prefixes();
+                xEventGroupSetBits(g_events, SLOTS_READY);
+                ESP_LOGI(TAG, "Preparación local terminada; huecos habilitados (%u en streaming sin prefijo)",
+                         static_cast<unsigned>(streaming_only_slots));
             } else {
-                show_selected_slot();
+                ESP_LOGI(TAG, "RTDB sin cambios; se conservan metadatos y medios en memoria");
             }
         }
 
-        const EventBits_t changed = xEventGroupWaitBits(
-            g_events, SLOT_CHANGED, pdTRUE, pdFALSE, pdMS_TO_TICKS(30000));
-        if ((changed & SLOT_CHANGED) && (xEventGroupGetBits(g_events) & WIFI_READY)) {
-            show_selected_slot();
+        const uint32_t delay_seconds = connected ? 30 : retry_seconds;
+        if (!connected && retry_seconds < 30) retry_seconds = std::min<uint32_t>(retry_seconds * 2, 30);
+        vTaskDelay(pdMS_TO_TICKS(delay_seconds * 1000));
+    }
+}
+
+void render_health_task(void*) {
+    static constexpr char HEALTH_URL[] = "https://cuadro-sonoro.onrender.com/health";
+    while (true) {
+        xEventGroupWaitBits(g_events, RENDER_HEALTH_PING, pdTRUE, pdFALSE, portMAX_DELAY);
+        if (!(xEventGroupGetBits(g_events) & WIFI_READY)) continue;
+
+        // Do not compete with the audio stream for TLS memory. Showing the QR
+        // stays immediate; this task can wait until playback releases the lock.
+        while (g_audio_requested_slot.load() != -1) vTaskDelay(pdMS_TO_TICKS(100));
+        NetworkGuard network_guard;
+        if (!network_guard) continue;
+        if (g_audio_requested_slot.load() != -1) {
+            xEventGroupSetBits(g_events, RENDER_HEALTH_PING);
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
+
+        esp_http_client_config_t config{};
+        config.url = HEALTH_URL;
+        config.timeout_ms = 5000;
+        config.crt_bundle_attach = esp_crt_bundle_attach;
+        config.buffer_size = 1024;
+        esp_http_client_handle_t client = esp_http_client_init(&config);
+        if (!client) {
+            ESP_LOGW(TAG, "No se pudo iniciar GET /health de Render");
+            continue;
+        }
+        ESP_LOGI(TAG, "Enviando GET /health a Render para precalentar la API");
+        const esp_err_t result = esp_http_client_perform(client);
+        const int status = esp_http_client_get_status_code(client);
+        esp_http_client_cleanup(client);
+        if (result == ESP_OK && status == 200) {
+            ESP_LOGI(TAG, "Render respondió a GET /health");
+        } else {
+            ESP_LOGW(TAG, "GET /health de Render falló: %s, HTTP %d",
+                     esp_err_to_name(result), status);
         }
     }
+}
+
+void audio_task(void*) {
+    while (true) {
+        xEventGroupWaitBits(g_events, AUDIO_REQUEST, pdTRUE, pdTRUE, portMAX_DELAY);
+        const int slot = g_audio_requested_slot.load();
+        const uint32_t playback_generation = g_audio_request_generation.load();
+        ESP_LOGI(TAG, "Tarea de audio activada: hueco=%d, generación=%u", slot + 1,
+                 static_cast<unsigned>(playback_generation));
+        if (slot < 0 || slot >= static_cast<int>(g_slots.size()) ||
+            !(xEventGroupGetBits(g_events) & SLOTS_READY)) continue;
+        xSemaphoreTake(g_slots_mutex, portMAX_DELAY);
+        const CoverSelection selection = g_slots[static_cast<size_t>(slot)];
+        xSemaphoreGive(g_slots_mutex);
+        const bool is_station = selection.kind == "station";
+        if ((!is_station && selection.audio_key.empty()) ||
+            (is_station && selection.radio_url.empty())) {
+            ESP_LOGW(TAG, "El hueco %d no tiene %s reproducible (falta URL/MP3)", slot + 1,
+                     is_station ? "URL de emisora" : "canción MP3");
+            if (g_audio_request_generation.load() == playback_generation) {
+                int expected = slot;
+                g_audio_requested_slot.compare_exchange_strong(expected, -1);
+            }
+            continue;
+        }
+        const TickType_t view_wait_start = xTaskGetTickCount();
+        while (g_audio_requested_slot.load() == slot &&
+               g_audio_request_generation.load() == playback_generation &&
+               g_view_ready_slot.load() != slot) {
+            if (xTaskGetTickCount() - view_wait_start >= pdMS_TO_TICKS(5000)) {
+                ESP_LOGE(TAG, "La vista del hueco %d no quedó lista en 5 s", slot + 1);
+                show_firebase("No se pudo preparar la pantalla. Vuelve a pulsar el hueco.", true);
+                int expected = slot;
+                g_audio_requested_slot.compare_exchange_strong(expected, -1);
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
+        if (g_audio_requested_slot.load() != slot ||
+            g_audio_request_generation.load() != playback_generation) continue;
+        ESP_LOGI(TAG, "Vista lista para el hueco %d; preparando fuente de audio", slot + 1);
+        const std::string hash = frame_hash(CONFIG_SONORO_FRAME_TOKEN);
+        uint8_t* prefix = nullptr;
+        size_t prefix_size = 0;
+        if (!is_station) {
+            xSemaphoreTake(g_audio_cache_mutex, portMAX_DELAY);
+            const AudioCache& cached = g_audio_cache[static_cast<size_t>(slot)];
+            if (cached.key == selection.audio_key && cached.data && cached.size) {
+                prefix = static_cast<uint8_t*>(heap_caps_malloc(cached.size,
+                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+                if (prefix) {
+                    std::memcpy(prefix, cached.data, cached.size);
+                    prefix_size = cached.size;
+                }
+            }
+            xSemaphoreGive(g_audio_cache_mutex);
+        }
+        if (prefix_size) {
+            ESP_LOGI(TAG, "Hueco %d: prefijo de audio listo (%u bytes)", slot + 1,
+                     static_cast<unsigned>(prefix_size));
+        } else if (is_station) {
+            ESP_LOGI(TAG, "Hueco %d: iniciando radio en directo (códec %s)", slot + 1,
+                     selection.radio_codec.empty() ? "MP3 por defecto" : selection.radio_codec.c_str());
+        } else {
+            ESP_LOGI(TAG, "Hueco %d: sin prefijo precargado; inicia streaming completo", slot + 1);
+        }
+        NetworkGuard network_guard(pdMS_TO_TICKS(10000));
+        if (!network_guard) {
+            ESP_LOGE(TAG, "La red siguió ocupada durante 10 s al iniciar el hueco %d", slot + 1);
+            update_audio_indicator(slot, "No se pudo reservar la conexión. Vuelve a pulsar.");
+            if (g_audio_request_generation.load() == playback_generation) {
+                int expected = slot;
+                g_audio_requested_slot.compare_exchange_strong(expected, -1);
+            }
+            continue;
+        }
+        ESP_LOGI(TAG, "Iniciando %s del hueco %d",
+                 is_station ? "stream de radio" : "MP3 de Storage", slot + 1);
+        AudioStartedContext callback_context{slot, playback_generation};
+        const sonoro::PlaybackResult result = is_station
+            ? sonoro::play_radio_stream(selection.radio_url, selection.radio_codec, slot,
+                g_audio_requested_slot, g_audio_request_generation, playback_generation,
+                audio_started_callback, &callback_context)
+            : sonoro::play_storage_mp3(CONFIG_SONORO_FIREBASE_STORAGE_BUCKET,
+                selection.audio_key, hash, slot, g_audio_requested_slot,
+                g_audio_request_generation, playback_generation, prefix, prefix_size,
+                audio_started_callback, &callback_context);
+        if (prefix) heap_caps_free(prefix);
+        ESP_LOGI(TAG, "Reproductor del hueco %d finalizó con resultado %d",
+                 slot + 1, static_cast<int>(result));
+        if (result == sonoro::PlaybackResult::Failed &&
+            g_audio_request_generation.load() == playback_generation) {
+            update_audio_indicator(slot, is_station
+                ? "No se pudo conectar o decodificar la emisora. Revisa su códec/URL."
+                : "No se pudo cargar el audio. Vuelve a pulsar el hueco.");
+            ESP_LOGW(TAG, "No se pudo reproducir el hueco %d", slot + 1);
+        }
+        if (g_audio_request_generation.load() == playback_generation) {
+            int expected = slot;
+            g_audio_requested_slot.compare_exchange_strong(expected, -1);
+        }
+    }
+}
+
+void request_slot_playback(int slot) {
+    if (slot < 0 || slot >= static_cast<int>(g_slots.size()) ||
+        !(xEventGroupGetBits(g_events) & SLOTS_READY)) return;
+    xSemaphoreTake(g_slots_mutex, portMAX_DELAY);
+    if (!(xEventGroupGetBits(g_events) & SLOTS_READY)) {
+        xSemaphoreGive(g_slots_mutex);
+        return;
+    }
+    const bool slot_empty = g_slots[static_cast<size_t>(slot)].title.empty();
+    if (slot_empty) {
+        xSemaphoreGive(g_slots_mutex);
+        show_empty_slot_qr();
+        return;
+    }
+    const int current = g_audio_requested_slot.load();
+    if (current == slot) {
+        g_audio_requested_slot.store(-1);
+        g_audio_request_generation.fetch_add(1);
+    } else {
+        g_audio_requested_slot.store(slot);
+        g_audio_request_generation.fetch_add(1);
+        g_selected_slot.store(slot);
+        g_view_ready_slot.store(-1);
+    }
+    xSemaphoreGive(g_slots_mutex);
+    if (current == slot) {
+        show_idle();
+        ESP_LOGI(TAG, "Parada solicitada para el hueco %d", slot + 1);
+    } else {
+        if (!show_prepared_slot(slot)) {
+            int expected = slot;
+            g_audio_requested_slot.compare_exchange_strong(expected, -1);
+            ESP_LOGE(TAG, "No se pudo mostrar el hueco preparado %d", slot + 1);
+            return;
+        }
+        ESP_LOGI(TAG, "Reproducción solicitada para el hueco %d", slot + 1);
+    }
+    xEventGroupSetBits(g_events, AUDIO_REQUEST);
 }
 
 struct ButtonDebouncer {
@@ -656,7 +1410,7 @@ bool pressed_edge(bool raw_pressed, ButtonDebouncer& button, TickType_t now) {
     if (button.candidate != button.stable &&
         now - button.changed_at >= pdMS_TO_TICKS(40)) {
         button.stable = button.candidate;
-        return button.stable;
+        return true;
     }
     return false;
 }
@@ -674,10 +1428,12 @@ void button_task(void* expander_arg) {
         esp_io_expander_set_dir(expander, PWR_BUTTON_PIN, IO_EXPANDER_INPUT) == ESP_OK;
     if (!boot_ready) ESP_LOGW(TAG, "No se pudo preparar BOOT para selección de hueco");
     if (!pwr_ready) ESP_LOGW(TAG, "No se pudo preparar PWR para selección de hueco");
-    ESP_LOGI(TAG, "Botones provisionales: BOOT=hueco 1; PWR=hueco 2; pulsación corta");
+    ESP_LOGI(TAG, "Botones provisionales: BOOT=hueco 1 (mantener 2 s para QR); PWR=hueco 2");
 
     ButtonDebouncer boot{};
     ButtonDebouncer pwr{};
+    TickType_t boot_pressed_at = 0;
+    bool boot_qr_shown = false;
     while (true) {
         if (xEventGroupGetBits(g_events) & WIFI_READY) {
             const TickType_t now = xTaskGetTickCount();
@@ -686,15 +1442,25 @@ void button_task(void* expander_arg) {
             const bool pwr_pressed = pwr_ready &&
                 esp_io_expander_get_level(expander, PWR_BUTTON_PIN, &pwr_levels) == ESP_OK &&
                 (pwr_levels & PWR_BUTTON_PIN) != 0;
-            if (pressed_edge(boot_pressed, boot, now)) {
-                g_selected_slot.store(0);
-                show_firebase_loading(0);
-                xEventGroupSetBits(g_events, SLOT_CHANGED);
+            const bool boot_edge = pressed_edge(boot_pressed, boot, now);
+            const bool pwr_edge = pressed_edge(pwr_pressed, pwr, now);
+            const bool qr_visible = music_qr_visible();
+            if (boot_edge && boot.stable) {
+                boot_pressed_at = now;
+                boot_qr_shown = false;
             }
-            if (pressed_edge(pwr_pressed, pwr, now)) {
-                g_selected_slot.store(1);
-                show_firebase_loading(1);
-                xEventGroupSetBits(g_events, SLOT_CHANGED);
+            if (boot.stable && !boot_qr_shown && now - boot_pressed_at >= BOOT_QR_HOLD_TIME) {
+                show_music_qr();
+                boot_qr_shown = true;
+            }
+            if (boot_edge && !boot.stable) {
+                if (!boot_qr_shown && !qr_visible) {
+                    if (xEventGroupGetBits(g_events) & SLOTS_READY) request_slot_playback(0);
+                }
+                boot_qr_shown = false;
+            }
+            if (pwr_edge && pwr.stable && !qr_visible && !music_qr_visible()) {
+                if (xEventGroupGetBits(g_events) & SLOTS_READY) request_slot_playback(1);
             }
         }
         vTaskDelay(pdMS_TO_TICKS(20));
@@ -728,9 +1494,6 @@ void wifi_event(void*, esp_event_base_t base, int32_t id, void*) {
             show_wifi_setup("No se conectó. Comprueba la contraseña y vuelve a intentarlo.");
         } else if (g_has_saved_wifi) {
             esp_wifi_connect();
-            if (!(xEventGroupGetBits(g_events) & WIFI_READY)) {
-                show_wifi_connecting(g_ssid.data());
-            }
         }
         return;
     }
@@ -771,16 +1534,30 @@ bool initialize_wifi() {
 void sonoro_network_start(sonoro::View* view) {
     g_view = view;
     g_events = xEventGroupCreate();
-    if (!g_events || !initialize_wifi()) {
+    g_slots_mutex = xSemaphoreCreateMutex();
+    g_audio_cache_mutex = xSemaphoreCreateMutex();
+    g_network_mutex = xSemaphoreCreateMutex();
+    if (!g_events || !g_slots_mutex || !g_audio_cache_mutex || !g_network_mutex || !initialize_wifi()) {
         show_firebase("No se pudo iniciar el gestor Wi-Fi.", false);
         return;
     }
-    if (xTaskCreate(firebase_task, "sonoro_firebase", 8192, nullptr, 4, nullptr) != pdPASS) {
+    // This worker parses RTDB and decodes up to two remote images while
+    // preparing media; stb_image needs substantially more stack than RTDB alone.
+    if (xTaskCreate(firebase_task, "sonoro_firebase", 24576, nullptr, 4, nullptr) != pdPASS) {
         show_firebase("No se pudo iniciar la consulta de RTDB.", false);
         return;
     }
+    if (xTaskCreate(audio_task, "sonoro_audio", 12288, nullptr, 4, nullptr) != pdPASS) {
+        show_firebase("No se pudo iniciar el reproductor de audio.", false);
+        return;
+    }
+    if (xTaskCreate(render_health_task, "sonoro_health", 4096, nullptr, 2, nullptr) != pdPASS) {
+        ESP_LOGW(TAG, "No se pudo iniciar el precalentamiento de Render desde el QR");
+    }
     esp_io_expander_handle_t expander = bsp_io_expander_init();
-    if (xTaskCreate(button_task, "sonoro_buttons", 3072, expander, 3, nullptr) != pdPASS) {
+    // Selecting a station may perform DNS, HTTPS and PNG/JPEG decode when its
+    // favicon was not cached during startup, so this input task needs more stack.
+    if (xTaskCreate(button_task, "sonoro_buttons", 12288, expander, 3, nullptr) != pdPASS) {
         ESP_LOGW(TAG, "No se pudo iniciar la selección provisional con botones integrados");
     }
     if (!load_credentials()) {
@@ -799,5 +1576,4 @@ void sonoro_network_start(sonoro::View* view) {
         return;
     }
     esp_wifi_connect();
-    show_wifi_connecting(g_ssid.data());
 }
