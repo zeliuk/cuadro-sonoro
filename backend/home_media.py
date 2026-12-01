@@ -45,7 +45,8 @@ def normalize_home_image(data_uri):
             # The display is square; center-crop to fill it without distortion.
             image = ImageOps.fit(image, (480, 480), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
             output = io.BytesIO()
-            image.save(output, format='JPEG', quality=86, optimize=True, progressive=True)
+            # ESP-IDF's pinned esp_jpeg decoder accepts baseline JPEG, not progressive.
+            image.save(output, format='JPEG', quality=86, optimize=True, progressive=False)
             return output.getvalue()
     except HomeImageError:
         raise

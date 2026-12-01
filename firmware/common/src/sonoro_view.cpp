@@ -29,7 +29,8 @@ lv_obj_t* make_label(lv_obj_t* parent, const char* text, const lv_font_t* font,
 
 View::View(const lv_image_dsc_t* decorative_image, const lv_image_dsc_t* album_cover,
            const lv_font_t* title_font, const lv_font_t* artist_font)
-    : decorative_image_(decorative_image), current_cover_(album_cover),
+    : decorative_image_(decorative_image), default_decorative_image_(decorative_image),
+      current_cover_(album_cover),
       title_font_(title_font), artist_font_(artist_font) {
     showIdle(true);
 }
@@ -108,6 +109,13 @@ void View::showIdle(bool initial_data_loading) {
     lv_obj_center(image);
     setInitialDataLoading(initial_data_loading);
     loadScreen();
+}
+
+void View::setDecorativeImage(const lv_image_dsc_t* image) {
+    const bool refresh_idle = mode_ == Mode::Idle;
+    const bool keep_loading = initial_loading_spinner_ != nullptr;
+    decorative_image_ = image ? image : default_decorative_image_;
+    if (refresh_idle) showIdle(keep_loading);
 }
 
 void View::setInitialDataLoading(bool loading) {

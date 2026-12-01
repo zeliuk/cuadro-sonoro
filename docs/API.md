@@ -203,7 +203,7 @@ El endpoint sigue recibiendo el Bearer para seleccionar el registro del cuadro, 
 
 ## POST /home-image
 
-Guarda una imagen elegida por el usuario como imagen de reposo del cuadro. Requiere Firebase Storage accesible en el backend. Envía un Data URL base64 en JSON; se acepta PNG, JPEG, WebP, GIF o SVG hasta 8 MiB decodificados y se limita la imagen a las dimensiones máximas compartidas con logos. El servidor aplica orientación EXIF, recorta al centro para llenar la pantalla cuadrada sin deformar y genera un JPEG 480 × 480 optimizado. Solo tras subirlo actualiza `home_image`; luego elimina de Storage objetos ya no referenciados. No altera huecos, tareas o canciones.
+Guarda una imagen elegida por el usuario como imagen de reposo del cuadro. Requiere Firebase Storage accesible en el backend. Envía un Data URL base64 en JSON; se acepta PNG, JPEG, WebP, GIF o SVG hasta 8 MiB decodificados y se limita la imagen a las dimensiones máximas compartidas con logos. El servidor aplica orientación EXIF, recorta al centro para llenar la pantalla cuadrada sin deformar y genera un JPEG baseline 480 × 480 optimizado, compatible con `esp_jpeg`. Solo tras subirlo actualiza `home_image`; luego elimina de Storage objetos ya no referenciados. No altera huecos, tareas o canciones.
 
 ```bash
 base64 foto.jpg | tr -d '\n' | python3 -c 'import sys; print("data:image/jpeg;base64," + sys.stdin.read())' | python3 -c 'import json,sys; print(json.dumps({"image_data":sys.stdin.read()}))' | curl -sS "$API_BASE/home-image" \

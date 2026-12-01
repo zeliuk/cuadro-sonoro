@@ -108,6 +108,7 @@ std::array<char, 33> g_ap_ssid{};
 std::array<char, 17> g_ap_password{};
 std::string g_rtdb_status;
 std::array<CoverCache, 3> g_cover_cache{};
+CoverCache g_home_image_cache{};
 std::array<AudioCache, 3> g_audio_cache{};
 SemaphoreHandle_t g_audio_cache_mutex = nullptr;
 std::array<CoverSelection, 3> g_slots{};
@@ -587,6 +588,99 @@ std::string url_encode(const std::string& value) {
     return encoded;
 }
 
+bool storage_key_from_url(const std::string& url, const std::string& hash,
+                          std::string& image_key) {
+    const std::string bucket = CONFIG_SONORO_FIREBASE_STORAGE_BUCKET;
+    if (bucket.empty()) return false;
+    const std::string prefix = "https://firebasestorage.googleapis.com/v0/b/" +
+        url_encode(bucket) + "/o/";
+    if (url.compare(0, prefix.size(), prefix) != 0) return false;
+    const size_t query = url.find('?', prefix.size());
+    if (query == std::string::npos || query == prefix.size()) return false;
+    const std::string encoded_key = url.substr(prefix.size(), query - prefix.size());
+    image_key.clear();
+    image_key.reserve(encoded_key.size());
+    for (size_t i = 0; i < encoded_key.size(); ++i) {
+        const char value = encoded_key[i];
+        if (value == '%') {
+            if (i + 2 >= encoded_key.size()) return false;
+            const auto hex_value = [](char digit) -> int {
+                if (digit >= '0' && digit <= '9') return digit - '0';
+                if (digit >= 'A' && digit <= 'F') return digit - 'A' + 10;
+                if (digit >= 'a' && digit <= 'f') return digit - 'a' + 10;
+                return -1;
+            };
+            const int high = hex_value(encoded_key[i + 1]);
+            const int low = hex_value(encoded_key[i + 2]);
+            if (high < 0 || low < 0) return false;
+            image_key.push_back(static_cast<char>((high << 4) | low));
+            i += 2;
+        } else {
+            const bool unreserved = (value >= 'a' && value <= 'z') ||
+                (value >= 'A' && value <= 'Z') || (value >= '0' && value <= '9') ||
+                value == '-' || value == '_' || value == '.' || value == '~';
+            if (!unreserved) return false;
+            image_key.push_back(value);
+        }
+    }
+    const std::string expected_prefix = "private/frames/" + hash + "/";
+    return image_key.rfind(expected_prefix, 0) == 0 &&
+        image_key.size() >= 4 && image_key.compare(image_key.size() - 4, 4, ".jpg") == 0;
+}
+
+bool decode_jpeg_with_stb(const std::string& data, uint8_t*& pixels,
+                          lv_image_dsc_t& image) {
+    pixels = nullptr;
+    if (data.size() > static_cast<size_t>(INT_MAX)) return false;
+    int width = 0;
+    int height = 0;
+    int components = 0;
+    if (!stbi_info_from_memory(reinterpret_cast<const stbi_uc*>(data.data()),
+                               static_cast<int>(data.size()),
+                               &width, &height, &components) ||
+        width <= 0 || height <= 0 || width > 512 || height > 512) {
+        return false;
+    }
+    int decoded_width = 0;
+    int decoded_height = 0;
+    int decoded_components = 0;
+    stbi_uc* rgba = stbi_load_from_memory(reinterpret_cast<const stbi_uc*>(data.data()),
+        static_cast<int>(data.size()), &decoded_width, &decoded_height,
+        &decoded_components, 4);
+    if (!rgba || decoded_width != width || decoded_height != height) {
+        stbi_image_free(rgba);
+        return false;
+    }
+    const size_t pixel_count = static_cast<size_t>(width) * height;
+    const size_t output_size = pixel_count * 2;
+    pixels = static_cast<uint8_t*>(heap_caps_malloc(output_size,
+        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!pixels) {
+        stbi_image_free(rgba);
+        return false;
+    }
+    for (size_t index = 0; index < pixel_count; ++index) {
+        const uint8_t alpha = rgba[index * 4 + 3];
+        const uint8_t red = static_cast<uint8_t>((rgba[index * 4] * alpha + 0xee * (255 - alpha)) / 255);
+        const uint8_t green = static_cast<uint8_t>((rgba[index * 4 + 1] * alpha + 0xe5 * (255 - alpha)) / 255);
+        const uint8_t blue = static_cast<uint8_t>((rgba[index * 4 + 2] * alpha + 0xda * (255 - alpha)) / 255);
+        const uint16_t rgb565 = static_cast<uint16_t>(((red >> 3) << 11) |
+            ((green >> 2) << 5) | (blue >> 3));
+        pixels[index * 2] = static_cast<uint8_t>(rgb565 & 0xff);
+        pixels[index * 2 + 1] = static_cast<uint8_t>(rgb565 >> 8);
+    }
+    stbi_image_free(rgba);
+    image = {};
+    image.header.magic = LV_IMAGE_HEADER_MAGIC;
+    image.header.cf = LV_COLOR_FORMAT_RGB565;
+    image.header.w = static_cast<uint32_t>(width);
+    image.header.h = static_cast<uint32_t>(height);
+    image.header.stride = static_cast<uint32_t>(width * 2);
+    image.data_size = output_size;
+    image.data = pixels;
+    return true;
+}
+
 bool read_cover(const std::string& image_key, const std::string& hash,
                 uint8_t*& pixels, lv_image_dsc_t& image) {
     NetworkGuard network_guard;
@@ -626,6 +720,10 @@ bool read_cover(const std::string& image_key, const std::string& hash,
     if (esp_jpeg_get_image_info(&jpeg_config, &output) != ESP_OK ||
         output.width == 0 || output.height == 0 || output.width > 512 || output.height > 512 ||
         output.output_len == 0 || output.output_len > 512U * 512U * 2U) {
+        if (decode_jpeg_with_stb(body.data, pixels, image)) {
+            ESP_LOGI(TAG, "JPEG progresivo decodificado con stb_image");
+            return true;
+        }
         return false;
     }
 
@@ -636,6 +734,10 @@ bool read_cover(const std::string& image_key, const std::string& hash,
     if (esp_jpeg_decode(&jpeg_config, &output) != ESP_OK) {
         heap_caps_free(pixels);
         pixels = nullptr;
+        if (decode_jpeg_with_stb(body.data, pixels, image)) {
+            ESP_LOGI(TAG, "JPEG no compatible con esp_jpeg decodificado con stb_image");
+            return true;
+        }
         return false;
     }
 
@@ -647,6 +749,83 @@ bool read_cover(const std::string& image_key, const std::string& hash,
     image.header.stride = output.width * 2;
     image.data_size = output.output_len;
     image.data = pixels;
+    return true;
+}
+
+bool read_home_image_key(const std::string& hash, std::string& image_key) {
+    image_key.clear();
+    NetworkGuard network_guard;
+    if (!network_guard) return false;
+    const std::string database_url = CONFIG_SONORO_FIREBASE_DATABASE_URL;
+    std::string url = database_url;
+    while (!url.empty() && url.back() == '/') url.pop_back();
+    url += "/frames/" + hash + "/home_image.json";
+
+    HttpBody body{{}, 4096};
+    esp_http_client_config_t config{};
+    config.url = url.c_str();
+    config.event_handler = collect_http_body;
+    config.user_data = &body;
+    config.timeout_ms = 12000;
+    config.crt_bundle_attach = esp_crt_bundle_attach;
+    config.buffer_size = 2048;
+    esp_http_client_handle_t client = esp_http_client_init(&config);
+    if (!client) return false;
+    const esp_err_t request_result = esp_http_client_perform(client);
+    const int http_status = esp_http_client_get_status_code(client);
+    esp_http_client_cleanup(client);
+    if (request_result != ESP_OK || body.too_large || http_status != 200) {
+        ESP_LOGW(TAG, "No se pudo leer home_image: %s, HTTP %d",
+                 esp_err_to_name(request_result), http_status);
+        return false;
+    }
+    if (body.data == "null") return true;
+    cJSON* root = cJSON_ParseWithLength(body.data.c_str(), body.data.size());
+    if (!cJSON_IsObject(root)) {
+        cJSON_Delete(root);
+        ESP_LOGW(TAG, "home_image no tiene el formato esperado");
+        return false;
+    }
+    const cJSON* key = cJSON_GetObjectItemCaseSensitive(root, "image_key");
+    if (cJSON_IsString(key) && key->valuestring) {
+        image_key = key->valuestring;
+    } else {
+        const cJSON* url = cJSON_GetObjectItemCaseSensitive(root, "image_url");
+        if (!cJSON_IsString(url) || !url->valuestring ||
+            !storage_key_from_url(url->valuestring, hash, image_key)) {
+            cJSON_Delete(root);
+            ESP_LOGW(TAG, "home_image no contiene una clave/URL Storage válida para este cuadro");
+            return false;
+        }
+    }
+    cJSON_Delete(root);
+    return true;
+}
+
+bool update_home_image(const std::string& image_key, const std::string& hash) {
+    if (image_key == g_home_image_cache.key) return true;
+    uint8_t* pixels = nullptr;
+    lv_image_dsc_t image{};
+    if (!image_key.empty() && !read_cover(image_key, hash, pixels, image)) {
+        ESP_LOGW(TAG, "No se pudo descargar la imagen de reposo; se conserva la imagen actual");
+        return false;
+    }
+    if (!g_view || !bsp_display_lock(pdMS_TO_TICKS(1000))) {
+        heap_caps_free(pixels);
+        return false;
+    }
+    uint8_t* previous_pixels = g_home_image_cache.pixels;
+    g_home_image_cache.key = image_key;
+    g_home_image_cache.pixels = pixels;
+    g_home_image_cache.image = image;
+    g_view->setDecorativeImage(image_key.empty() ? nullptr : &g_home_image_cache.image);
+    bsp_display_unlock();
+    heap_caps_free(previous_pixels);
+    if (image_key.empty()) {
+        ESP_LOGI(TAG, "Imagen de reposo predefinida restaurada");
+    } else {
+        ESP_LOGI(TAG, "Imagen de reposo personalizada cargada desde Storage");
+    }
     return true;
 }
 
@@ -1191,6 +1370,11 @@ void firebase_task(void*) {
             }
             else ESP_LOGW(TAG, "RTDB temporalmente no disponible; se conserva la última selección cargada");
         } else {
+            const std::string hash = frame_hash(CONFIG_SONORO_FRAME_TOKEN);
+            std::string home_image_key;
+            if (!hash.empty() && read_home_image_key(hash, home_image_key)) {
+                update_home_image(home_image_key, hash);
+            }
             std::array<CoverSelection, 3> current_slots{};
             xSemaphoreTake(g_slots_mutex, portMAX_DELAY);
             current_slots = g_slots;

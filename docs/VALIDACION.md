@@ -882,3 +882,25 @@ En v0.4.36, el fin `Completed` de un MP3 vuelve a la imagen decorativa. El cierr
 Se implementó el selector en la web y API separada para guardar/restaurar la imagen. El procesamiento produce JPEG 480 × 480 con recorte centrado a partir del encuadre elegido en navegador; Storage guarda un objeto versionado por cuadro y la limpieza preserva referencias activas. La regla RTDB permite leer `home_image` sin abrir lecturas de `jobs` o listados.
 
 No se ejecutaron pruebas automatizadas ni verificaciones de sintaxis por instrucción de no ejecutar tests/verificaciones sin petición del usuario. No se llamó a Firebase/Render, no se desplegaron reglas o servicios y no se probó en navegador/móvil ni ESP32. Requiere revisión y validación integrada posterior; la pantalla del firmware todavía no carga esta imagen dinámica.
+
+### Recompilación ESP32 v0.4.36 — 1 de diciembre de 2026
+
+`source "$HOME/esp/esp-idf/export.sh" && cd firmware/esp32 && idf.py build` completó en macOS con ESP-IDF 5.5.5, LVGL 9.5.0 y BSP Waveshare 2.0.0. Binario `cuadro_sonoro_diagnostic.bin`: 0x2e8c90 bytes; 81 % libre en la partición de aplicación. No se cargó a la placa ni se ejecutaron pruebas físicas. La compilación no integra la imagen de reposo dinámica; esa función aún requiere cambios de firmware.
+
+### Imagen de reposo desde Firebase en firmware v0.4.37 — 1 de diciembre de 2026
+
+El firmware consulta `frames/{sha256}/home_image`, valida que `image_key` esté dentro del prefijo Storage del mismo cuadro y que termine en `.jpg`, descarga una sola vez cuando cambia, decodifica JPEG a RGB565 en PSRAM y utiliza esos píxeles en la pantalla Idle. Si no hay selección o se elimina, vuelve a la imagen compilada; si falla la lectura/descarga conserva la imagen actual. Al cambiar la imagen mientras suena una selección, no interrumpe esa vista y usa la nueva al volver a reposo. No modifica la ruta de audio.
+
+Compilación `source "$HOME/esp/esp-idf/export.sh" && cd firmware/esp32 && idf.py build`: completada con ESP-IDF 5.5.5, BSP Waveshare 2.0.0 y LVGL 9.5.0. Binario `cuadro_sonoro_diagnostic.bin`, 0x2e92f0 bytes, 81 % libre. No se cargó en placa ni se consultó Firebase durante esta comprobación; queda pendiente confirmar el ID de firmware coincide con el cuadro de la web, lectura pública del nodo `home_image`, visualización, sustitución y restauración en la Waveshare.
+
+### Compatibilidad con `home_image.image_url` — firmware v0.4.38, 1 de diciembre de 2026
+
+El registro existente en RTDB publica `image_url` dentro de `home_image`. El lector inicial de v0.4.37 buscaba únicamente `image_key`, así que no encontraba una imagen aunque el objeto estuviera guardado correctamente. v0.4.38 acepta `image_key` o extrae la ruta del enlace `image_url`, después valida el bucket configurado, el prefijo SHA-256 del cuadro y la extensión JPEG antes de reutilizar la descarga segura de Storage.
+
+`idf.py build` completó con ESP-IDF 5.5.5; binario `cuadro_sonoro_diagnostic.bin` de 0x2e9790 bytes, 81 % libre. No se cargó a la placa ni se volvió a consultar Firebase; confirmar lectura y visualización al flashear v0.4.38. El identificador de `menuconfig` debe ser el mismo al que pertenece `home_image`.
+
+### Compatibilidad JPEG de imagen de reposo — firmware v0.4.39, 2 de diciembre de 2026
+
+La causa del fallback fue una incompatibilidad de formatos: `backend/home_media.py` generaba JPEG progresivo, mientras el decodificador fijado `espressif/esp_jpeg` reconoce JPEG baseline/SOF0. El monitor indicó que la descarga no terminó en una imagen utilizable. v0.4.39 añade fallback `stb_image` para decodificar el JPEG progresivo que ya existe en Storage y lo convierte a RGB565 en PSRAM. Además, futuras imágenes se generarán baseline para el decodificador principal. Así, la imagen actual no requiere re-subida ni espera a desplegar la API para probar el firmware nuevo.
+
+La compilación `source "$HOME/esp/esp-idf/export.sh" && cd firmware/esp32 && idf.py build` completó con ESP-IDF 5.5.5. Binario `cuadro_sonoro_diagnostic.bin`: 0x2e9a20 bytes, 81 % libre. No se cargó a la placa; falta flashear v0.4.39 y comprobar la visualización física.
