@@ -75,7 +75,20 @@ idf.py -p PORT flash monitor
 
 Para cerrar el monitor, pulsa `Ctrl+C`. Si la transferencia no sincroniza, consulta [Si no conecta o no entra al bootloader](#5-si-no-conecta-o-no-entra-al-bootloader). No publiques el nombre del puerto: puede incluir un identificador de serie.
 
-El firmware de prueba `0.4.33-image-only-playback` inicia el asistente si no hay Wi-Fi guardada. La pantalla muestra un QR que conecta el móvil a una red temporal `Sonoro-Config-XXXX`, su clave y la dirección local. El móvil y la placa deben permanecer conectados a esa red temporal durante la configuración. Si el portal no se abre solo, navega a `http://192.168.4.1`, selecciona la red doméstica y escribe su contraseña. El portal sirve escaneo y configuración solo desde el ESP32; la contraseña no se registra ni se envía a Firebase. La placa la guarda en NVS únicamente después de obtener conexión IP. Tras reiniciar, vuelve a conectarse a la red guardada; Carlos ya confirmó este comportamiento en la placa.
+### Borrado completo para repetir la instalación desde cero
+
+Para borrar toda la flash del ESP32-S3 —incluidas las credenciales Wi-Fi, la clave de la red temporal, NVS, la tabla de particiones y el firmware— y volver a cargar el diagnóstico en el mismo ciclo:
+
+```bash
+cd firmware/esp32
+idf.py -p PORT erase-flash flash
+```
+
+Sustituye `PORT` por el puerto USB de la placa. El borrado no elimina el `sdkconfig` local del Mac: siguen disponibles para compilar la URL RTDB, el bucket y el identificador de prueba. Tras el reinicio, comprueba que la placa muestra el portal Wi-Fi y vuelve a configurarla desde el móvil. Este procedimiento no cambia Firebase ni sus datos. Para olvidar únicamente la Wi-Fi, usa el gesto de restablecimiento descrito en la definición del producto cuando esté implementado; en esta versión de diagnóstico, el borrado de flash es el método reproducible para limpiar también la clave persistida del punto de acceso temporal.
+
+El firmware de prueba `0.4.47-wifi-rtdb-home-routing` inicia el asistente si no hay Wi-Fi guardada. La pantalla usa dos columnas para QR, nombre y clave, con el bloque de credenciales centrado verticalmente respecto al QR; debajo presenta en una fila independiente una sola frase con las instrucciones. Al obtener conexión IP y guardar las credenciales, cierra el portal y consulta RTDB: con selecciones publicadas prepara sus medios y muestra la home en reposo; con los tres huecos vacíos muestra el QR musical persistente. Si RTDB falla, mantiene la carga y reintenta, sin mostrar erróneamente el QR de cuadro nuevo. La placa guarda la contraseña doméstica en NVS únicamente después de obtener conexión IP; no la registra ni la envía a Firebase. Tras reiniciar, vuelve a conectarse a la red guardada; Carlos ya confirmó este comportamiento en la placa.
+
+Con los botones integrados, mantener BOOT (hueco 1) y PWR (hueco 2) juntos durante 5 segundos borra la configuración Wi-Fi local y reinicia al portal. Soltar cualquiera antes cancela el gesto y suprime las acciones individuales de ambos botones. El borrado se limita al espacio NVS `sonoro`, que contiene SSID/contraseña domésticos y la clave temporal del AP; no borra el identificador de compilación ni cambia Firebase. Esta combinación es provisional para la placa sin controles externos; el producto mantiene el gesto definido de botones 2+3.
 
 Al conectarse a Internet, el firmware consulta RTDB por HTTPS y precarga las portadas JPEG publicadas desde Storage. Mantiene la imagen decorativa de entrada hasta una pulsación; entonces muestra solo la portada o el logotipo del hueco; los textos superpuestos se conservan en el código, desactivados. Solo acepta rutas bajo el SHA-256 del identificador configurado; limita cada JPEG a 512 KiB y la imagen a 512 × 512 px. El decodificador `espressif/esp_jpeg` queda fijado en el manifiesto. La consulta y descarga son de solo lectura.
 
@@ -107,6 +120,14 @@ python3 firmware/simulator/scripts/launch_firebase.py
 ```
 
 El programa solicita el identificador sin mostrarlo. Necesita la configuración pública local `firebase/device-config.json` y conectividad a Firebase. Para detener, cierra la ventana o pulsa Ctrl+C. Logs y errores salen por la terminal. La lectura remota de medios y el SSE son servicios reales, no mocks; se deben usar solo con un identificador elegido por el propietario. No hay variables de secretos para el modo local.
+
+Para revisar la disposición de la pantalla de alta Wi-Fi sin placa ni servicios externos, genera una captura con credenciales ficticias:
+
+```bash
+firmware/simulator/build-run/cuadro-sonoro --capture-wifi /tmp/sonoro-wifi.bmp
+```
+
+La captura de simulador verifica composición, no legibilidad del QR ni renderizado físico en la Waveshare.
 
 ## ESP-IDF en macOS
 
@@ -208,7 +229,7 @@ El monitor usa la velocidad configurada por ESP-IDF (115200 baudios por defecto)
 
 - Comprueba que el cable USB transmita datos, prueba otro cable/puerto y cierra el monitor serie antes de volver a flashear: dos procesos no pueden abrir el mismo puerto.
 - Si el puerto no aparece, desconecta/conecta la placa, revisa `System Information > USB` y prueba el conector USB de datos de la placa. No instales un driver CH340/CP210x salvo que la revisión conectada use ese puente; el USB nativo CDC no lo necesita.
-- Si `idf.py flash` no sincroniza, mantén pulsado **BOOT**, pulsa y suelta **RESET**, y suelta **BOOT**; vuelve a ejecutar el flash. Si esa revisión no expone RESET separado, mantén BOOT mientras conectas USB y suéltalo al iniciar la transferencia. Waveshare indica mantener BOOT mientras se reinicia o se conecta la placa para entrar en download mode; consulta [Firmware Flashing and Erasing](https://docs.waveshare.com/ESP32-S3-Touch-LCD-4B/Firmware-Flashing).
+- Si `idf.py flash` no sincroniza, mantén pulsado **BOOT**, pulsa y suelta **RESET**, y suelta **BOOT**; vuelve a ejecutar el flash. Si esa revisión no expone RESET separado, mantén BOOT mientras conectas USB y suéltalo al iniciar la transferencia. Waveshare indica mantener BOOT mientras se reinicia o se conecta la placa para entrar en download mode; consulta [Firmware Flashing and Erasing](https://docs.waveshare.com/ESP32-S3-Touch-LCD-4B/Firmware-Flashing). `erase-flash` borra deliberadamente toda la memoria; úsalo para un reinicio completo de fábrica, no como solución rutinaria a un problema de transferencia.
 - Si la transferencia se corta, conecta directamente al Mac sin hub, vuelve a seleccionar el puerto y repite `idf.py -p PORT flash`. No borres toda la flash como primer recurso.
 - Si el monitor muestra caracteres corruptos, selecciona 115200 baudios. Usa `Ctrl+]` para cerrarlo.
 - Si la compilación SDL dice que no encuentra headers C++ como `algorithm` o `string`, verifica Xcode Command Line Tools con `xcode-select -p`. En el host de validación fue necesario pasar el SDK explícitamente: `SDK=$(xcrun --sdk macosx --show-sdk-path); cmake -S firmware/simulator -B firmware/simulator/build-lvgl95 -DCMAKE_OSX_SYSROOT="$SDK" -DCMAKE_CXX_FLAGS="-stdlib=libc++ -isystem $SDK/usr/include/c++/v1"`.

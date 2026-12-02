@@ -182,7 +182,9 @@ int main(int argc, char** argv) {
         const bool firebase_data = argc >= 3 && std::string(argv[1]) == "--firebase-data" &&
             (argc == 3 || (argc >= 8 && (argc - 3) % 5 == 0));
         if (argc > 1 && !firebase_data &&
-            !(argc == 3 && (std::string(argv[1]) == "--capture-song" || std::string(argv[1]) == "--verify-flow"))) {
+            !(argc == 3 && (std::string(argv[1]) == "--capture-song" ||
+                            std::string(argv[1]) == "--capture-wifi" ||
+                            std::string(argv[1]) == "--verify-flow"))) {
             throw std::runtime_error("Argumentos internos de ejecución no válidos.");
         }
 
@@ -238,6 +240,13 @@ int main(int argc, char** argv) {
         sonoro::View view(&decorative.descriptor, &songs[0].cover.descriptor,
                           &sonoro_noto_sans_20, &sonoro_noto_sans_16);
         if (firebase_data) view.setQrUrl(qr_url);
+        if (argc == 3 && std::string(argv[1]) == "--capture-wifi") {
+            view.showWifiSetup("Sonoro-Config-7C2A", "N8QX4M2V7KPA");
+            lv_refr_now(display);
+            save_capture(display, argv[2]);
+            std::cout << "Captura de configuración Wi-Fi guardada en " << argv[2] << '\n';
+            return 0;
+        }
         int active_slot = -1;
         int short_press_count = 0;
         int long_press_count = 0;

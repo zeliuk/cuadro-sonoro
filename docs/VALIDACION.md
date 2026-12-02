@@ -1,3 +1,37 @@
+## Resolución de pantalla tras configurar Wi-Fi — 2 de diciembre de 2026
+
+Carlos aclaró que el QR musical persistente solo corresponde a un cuadro nuevo sin selecciones: después del portal, primero se debe leer RTDB. v0.4.47 elimina la transición directa al QR; al obtener IP muestra la home con carga mientras lee RTDB. Una instantánea válida con contenido prepara portadas y medios y mantiene la home en reposo; una instantánea válida vacía muestra el QR persistente. Un fallo de lectura mantiene la carga y usa los reintentos existentes, nunca se interpreta como vacío. `idf.py build` pasó con ESP-IDF 5.5.5; binario de 0x2e9e80 bytes, 81 % libre. `idf.py -p /dev/cu.usbmodem14301 flash monitor` cargó v0.4.47. En el arranque con credenciales ya guardadas, el monitor confirmó conexión, lectura RTDB y preparación de portadas/audio con los servicios reales de solo lectura autorizados. No se repitió el portal ni se comprobó visualmente la pantalla; tampoco se simuló RTDB vacío ni un error. `git diff --check` pasó.
+
+## Restablecimiento Wi-Fi provisional con BOOT+PWR — 2 de diciembre de 2026
+
+A petición de Carlos, el firmware de diagnóstico cambia temporalmente el gesto a BOOT/GPIO0 + PWR/TCA9554 EXIO4 mantenidos 5 s, porque la placa de prueba solo tiene esos dos botones integrados disponibles. Soltar cualquiera antes cancela; el estado de ambos botones queda suprimido hasta soltar ambos, para no activar selección ni QR. Al completar, `nvs_erase_all` se limita al namespace `sonoro` y `esp_restart()` vuelve al portal, generando una nueva clave del AP. Ese namespace contiene únicamente SSID, contraseña doméstica y clave temporal del AP; no se borran `sdkconfig`, identificador Firebase ni datos remotos. El gesto de producto 2+3 no cambia. `idf.py build` pasó con ESP-IDF 5.5.5; binario v0.4.45 de 0x2e9d10 bytes, 81 % libre. `idf.py -p /dev/cu.usbmodem14301 flash monitor` cargó el firmware; el monitor confirmó v0.4.45 y la conexión Wi-Fi. El arranque consultó servicios reales de solo lectura ya autorizados; no se ejecutó el gesto físico, por lo que su borrado/cancelación aún no están validados. `git diff --check` pasó.
+
+## Credenciales centradas junto al QR — 2 de diciembre de 2026
+
+A petición de Carlos, se centra verticalmente el bloque de nombre/clave respecto al QR sin mover la frase inferior. Versión v0.4.44. `idf.py build` pasó con ESP-IDF 5.5.5; binario de 0x2e9a20 bytes, 81 % libre. `cmake --build build-run --target cuadro-sonoro --parallel 2` pasó; `SDL_VIDEODRIVER=dummy build-run/cuadro-sonoro --capture-wifi /tmp/sonoro-wifi-v044.bmp` generó una captura SDL 480 × 480, revisada visualmente y alineada. Se usaron credenciales ficticias. No se ha flasheado ni probado en la Waveshare.
+
+## Instrucción Wi-Fi bajo las dos columnas — 2 de diciembre de 2026
+
+A petición de Carlos, la frase única pasa a una fila de ancho completo bajo las dos columnas de QR y datos de red. Así la dirección del portal y el aviso de conexión no ocupan la columna de credenciales. Versión v0.4.43. `idf.py build` pasó con ESP-IDF 5.5.5; binario de 0x2e9a20 bytes, 81 % libre. `cmake --build build-run --target cuadro-sonoro --parallel 2` pasó; `SDL_VIDEODRIVER=dummy build-run/cuadro-sonoro --capture-wifi /tmp/sonoro-wifi-v043.bmp` generó una captura SDL 480 × 480 revisada visualmente, con IP y frase legibles, sin solapes ni recortes. Se usaron credenciales ficticias. Falta comprobar la pantalla y el escaneo del QR en la Waveshare; esta versión no se ha flasheado.
+
+## Instrucción Wi-Fi en una frase — 2 de diciembre de 2026
+
+A petición de Carlos, la vista de dos columnas conserva el QR a la izquierda y los datos a la derecha, pero sustituye títulos de paso e instrucciones separadas por una sola frase que indica escanear, abrir la dirección local y permanecer conectado ante el aviso de falta de Internet. Versión v0.4.42. Compilación y captura pendientes; no se ha probado en hardware.
+
+## Distribución Wi-Fi en dos columnas — 2 de diciembre de 2026
+
+A petición de Carlos, la pantalla vuelve a QR a la izquierda y datos a la derecha. Conserva la secuencia numerada, SSID/clave legibles, el portal local y la indicación para no abandonar la red temporal si el móvil avisa que no hay Internet. Versión v0.4.41. Verificación pendiente de compilación y captura; no se ha probado en placa.
+
+## Jerarquía de la pantalla de alta Wi-Fi — 2 de diciembre de 2026
+
+La vista compartida ahora presenta el proceso en dos pasos, centra el QR, agrupa nombre/clave de la red temporal, destaca `http://192.168.4.1` e indica mantener la conexión al AP aunque el móvil avise que no hay Internet. El simulador añade `--capture-wifi` con datos ficticios. `idf.py build` pasó con ESP-IDF v5.5.5; binario v0.4.40 de 0x2e9b40 bytes (81 % libre). `cmake --build build-run --target cuadro-sonoro --parallel 2` pasó, y `SDL_VIDEODRIVER=dummy build-run/cuadro-sonoro --capture-wifi /tmp/sonoro-wifi-v040.bmp` generó una captura de 480 × 480 revisada visualmente. La captura confirma composición y encaje del texto, no lectura del QR ni renderizado físico. No se ha flasheado esta versión ni probado en la Waveshare; queda comprobar tamaño/contraste, escaneo desde móvil y presentación del aviso de error.
+
+## Reinicio completo del ESP32 para repetir la instalación — 2 de diciembre de 2026
+
+En la Waveshare ESP32-S3-Touch-LCD-4B conectada por USB TO UART se ejecutó `idf.py -p /dev/cu.usbmodem14301 erase-flash flash` con ESP-IDF v5.5.5. `erase-flash` confirmó el borrado completo; después `flash` recompiló el artefacto existente y escribió bootloader, aplicación y tabla de particiones. El monitor confirmó el arranque de v0.4.39, el modo STA + SoftAP, DHCP en `192.168.4.1` y el inicio del portal local sin credenciales guardadas. Se verificó así el arranque limpio del portal, no el envío de nuevas credenciales desde un móvil.
+
+El borrado cubrió toda la flash del ESP32, incluida NVS con Wi-Fi y contraseña del AP temporal. Se conservó `firmware/esp32/sdkconfig` en el Mac, y no se accedió ni modificó Firebase. La guía de firmware ahora contiene el procedimiento reproducible. `git diff --check` pasó.
+
 ## Pantalla QR musical: centrado y salida por pulsación — 1 de diciembre de 2026
 
 La vista compartida de firmware centra horizontalmente el QR según el tamaño real de la imagen generada y centra verticalmente el bloque formado por el QR y la instrucción «Escanea para elegir tu música»; elimina el rótulo «QR del cuadro». En el firmware, una pulsación corta de BOOT o PWR durante el QR ejecuta la selección del hueco correspondiente; si contiene una selección, su vista reemplaza el QR temporal. BOOT durante el QR ya visible se interpreta como selección al soltar, aunque se mantenga más de 2 segundos; BOOT conserva el gesto largo para abrir el QR cuando este no está visible. PWR actúa al pulsarlo. Los huecos vacíos conservan su comportamiento definido.

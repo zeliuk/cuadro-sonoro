@@ -15,6 +15,8 @@ La primera demo visual de escritorio está en `firmware/simulator/`: C++/LVGL 9.
 
 Conservar la estética aprobada. Trabajar por fases pequeñas y explicar con claridad. No reabrir decisiones ya tomadas sin un problema concreto. Mantener comandos completos, carpeta de ejecución, ejemplos de endpoints, respuestas y errores. Distinguir mocks, servicios reales y hardware real. No pedir ni mostrar secretos ni activar facturación por iniciativa propia.
 
+Decisión añadida el 2 de diciembre de 2026: después de configurar Wi-Fi, el ESP32 consulta RTDB antes de elegir la pantalla. Con selecciones publicadas prepara medios y vuelve a la home en reposo; si los tres huecos están vacíos muestra el QR musical persistente. Un error de RTDB conserva la carga y reintenta, nunca se toma como respuesta vacía. Esta transición no selecciona ni reproduce contenido automáticamente.
+
 Decisión añadida el 30 de noviembre de 2026: al mostrar el QR musical, el firmware ESP32 hace en segundo plano un `GET /health` sin identificador ni credenciales para intentar despertar Render. La pantalla no espera; el ping se coordina con el streaming de audio y no garantiza que Render esté listo al escanear.
 
 Los mensajes de commit usan un prefijo de tipo seguido de dos puntos, al estilo Conventional Commits: `feat:`, `fix:`, `docs:`, `test:`, `refactor:` o `chore:`. El prefijo describe el cambio principal.

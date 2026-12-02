@@ -17,6 +17,7 @@
 #include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_random.h"
+#include "esp_system.h"
 #include "esp_wifi.h"
 #include "driver/gpio.h"
 #include "freertos/FreeRTOS.h"
@@ -56,6 +57,7 @@ constexpr EventBits_t SLOTS_READY = BIT4;
 constexpr EventBits_t RENDER_HEALTH_PING = BIT5;
 constexpr uint32_t PWR_BUTTON_PIN = IO_EXPANDER_PIN_NUM_4;
 constexpr TickType_t BOOT_QR_HOLD_TIME = pdMS_TO_TICKS(2000);
+constexpr TickType_t WIFI_RESET_HOLD_TIME = pdMS_TO_TICKS(5000);
 constexpr size_t HTTP_BODY_LIMIT = 2048;
 constexpr size_t RTDB_BODY_LIMIT = 24576;
 constexpr size_t COVER_BODY_LIMIT = 512 * 1024;
@@ -225,12 +227,16 @@ void queue_render_health_ping() {
     }
 }
 
-void show_music_qr() {
+void show_music_qr(bool return_after_timeout = true) {
     if (!g_view || !bsp_display_lock(pdMS_TO_TICKS(500))) return;
-    g_view->showQr(true);
+    g_view->showQr(return_after_timeout);
     bsp_display_unlock();
     queue_render_health_ping();
-    ESP_LOGI(TAG, "QR musical mostrado durante 20 segundos");
+    if (return_after_timeout) {
+        ESP_LOGI(TAG, "QR musical mostrado durante 20 segundos");
+    } else {
+        ESP_LOGI(TAG, "QR musical persistente mostrado porque RTDB no tiene selecciones");
+    }
 }
 
 void show_empty_slot_qr() {
@@ -1366,7 +1372,7 @@ void firebase_task(void*) {
         if (!connected) {
             if (!have_snapshot) {
                 ESP_LOGW(TAG, "RTDB aún no disponible; se mantiene la portada decorativa: %s", status.c_str());
-                set_initial_data_loading(true);
+                show_idle(true);
             }
             else ESP_LOGW(TAG, "RTDB temporalmente no disponible; se conserva la última selección cargada");
         } else {
@@ -1393,9 +1399,12 @@ void firebase_task(void*) {
                 while (g_audio_requested_slot.load() != -1) vTaskDelay(pdMS_TO_TICKS(100));
 
                 ESP_LOGI(TAG, "RTDB cambió; preparando datos, portadas y prefijos de audio");
+                bool has_published_selection = false;
                 xSemaphoreTake(g_slots_mutex, portMAX_DELAY);
                 g_slots = std::move(slots);
                 g_rtdb_status = status;
+                has_published_selection = std::any_of(g_slots.begin(), g_slots.end(),
+                    [](const CoverSelection& slot) { return !slot.title.empty(); });
                 int selected = g_selected_slot.load();
                 if (selected >= static_cast<int>(g_slots.size()) ||
                     (selected >= 0 && g_slots[static_cast<size_t>(selected)].title.empty())) {
@@ -1404,7 +1413,7 @@ void firebase_task(void*) {
                 }
                 xSemaphoreGive(g_slots_mutex);
 
-                if (selected < 0 && initial_snapshot) set_initial_data_loading(true);
+                if (selected < 0 && initial_snapshot) show_idle(true);
                 else if (selected < 0) show_idle(true);
                 else show_selected_slot();
                 discard_obsolete_media_cache();
@@ -1413,6 +1422,9 @@ void firebase_task(void*) {
                 xEventGroupSetBits(g_events, SLOTS_READY);
                 if (selected < 0) {
                     set_initial_data_loading(false);
+                }
+                if (initial_snapshot && !has_published_selection) {
+                    show_music_qr(false);
                 }
                 ESP_LOGI(TAG, "Preparación local terminada; huecos habilitados (%u en streaming sin prefijo)",
                          static_cast<unsigned>(streaming_only_slots));
@@ -1630,6 +1642,15 @@ bool pressed_edge(bool raw_pressed, ButtonDebouncer& button, TickType_t now) {
     return false;
 }
 
+bool erase_wifi_configuration() {
+    nvs_handle_t handle;
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) return false;
+    esp_err_t result = nvs_erase_all(handle);
+    if (result == ESP_OK) result = nvs_commit(handle);
+    nvs_close(handle);
+    return result == ESP_OK;
+}
+
 void button_task(void* expander_arg) {
     const auto expander = static_cast<esp_io_expander_handle_t>(expander_arg);
     gpio_config_t boot_config{};
@@ -1643,29 +1664,73 @@ void button_task(void* expander_arg) {
         esp_io_expander_set_dir(expander, PWR_BUTTON_PIN, IO_EXPANDER_INPUT) == ESP_OK;
     if (!boot_ready) ESP_LOGW(TAG, "No se pudo preparar BOOT para selección de hueco");
     if (!pwr_ready) ESP_LOGW(TAG, "No se pudo preparar PWR para selección de hueco");
-    ESP_LOGI(TAG, "Botones provisionales: BOOT=hueco 1 (mantener 2 s para QR); PWR=hueco 2");
+    ESP_LOGI(TAG, "Botones provisionales: BOOT=hueco 1 (mantener 2 s para QR); PWR=hueco 2; BOOT+PWR 5 s restablece solo Wi-Fi");
 
     ButtonDebouncer boot{};
     ButtonDebouncer pwr{};
     TickType_t boot_pressed_at = 0;
     bool boot_qr_shown = false;
     bool boot_pressed_while_qr = false;
+    TickType_t wifi_reset_pressed_at = 0;
+    bool wifi_reset_tracking = false;
+    bool wifi_reset_block_until_release = false;
     while (true) {
-        if (xEventGroupGetBits(g_events) & WIFI_READY) {
-            const TickType_t now = xTaskGetTickCount();
-            const bool boot_pressed = boot_ready && gpio_get_level(GPIO_NUM_0) == 0;
-            uint32_t pwr_levels = 0;
-            const bool pwr_pressed = pwr_ready &&
-                esp_io_expander_get_level(expander, PWR_BUTTON_PIN, &pwr_levels) == ESP_OK &&
-                (pwr_levels & PWR_BUTTON_PIN) != 0;
-            const bool boot_edge = pressed_edge(boot_pressed, boot, now);
-            const bool pwr_edge = pressed_edge(pwr_pressed, pwr, now);
-            const bool qr_visible = music_qr_visible();
-            if (boot_edge && boot.stable) {
-                boot_pressed_at = now;
+        const TickType_t now = xTaskGetTickCount();
+        const bool boot_pressed = boot_ready && gpio_get_level(GPIO_NUM_0) == 0;
+        uint32_t pwr_levels = 0;
+        const bool pwr_pressed = pwr_ready &&
+            esp_io_expander_get_level(expander, PWR_BUTTON_PIN, &pwr_levels) == ESP_OK &&
+            (pwr_levels & PWR_BUTTON_PIN) != 0;
+        const bool boot_edge = pressed_edge(boot_pressed, boot, now);
+        const bool pwr_edge = pressed_edge(pwr_pressed, pwr, now);
+        const bool reset_chord = boot.stable && pwr.stable;
+        if (boot_edge && boot.stable) {
+            boot_pressed_at = now;
+            boot_qr_shown = false;
+            boot_pressed_while_qr = music_qr_visible();
+        }
+
+        if (wifi_reset_block_until_release) {
+            if (!boot.stable && !pwr.stable) {
+                wifi_reset_block_until_release = false;
                 boot_qr_shown = false;
-                boot_pressed_while_qr = qr_visible;
+                boot_pressed_while_qr = false;
             }
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
+
+        if (reset_chord) {
+            if (!wifi_reset_tracking) {
+                wifi_reset_tracking = true;
+                wifi_reset_pressed_at = now;
+                boot_qr_shown = true;
+                boot_pressed_while_qr = true;
+                ESP_LOGI(TAG, "Restablecimiento Wi-Fi: mantén BOOT+PWR 5 s; suelta cualquiera para cancelar");
+            }
+            if (now - wifi_reset_pressed_at >= WIFI_RESET_HOLD_TIME) {
+                wifi_reset_tracking = false;
+                wifi_reset_block_until_release = true;
+                if (erase_wifi_configuration()) {
+                    ESP_LOGI(TAG, "Configuración Wi-Fi local borrada; reiniciando al asistente");
+                    esp_restart();
+                } else {
+                    ESP_LOGE(TAG, "No se pudo borrar la configuración Wi-Fi local");
+                }
+            }
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
+
+        if (wifi_reset_tracking) {
+            wifi_reset_tracking = false;
+            wifi_reset_block_until_release = true;
+            ESP_LOGI(TAG, "Restablecimiento Wi-Fi cancelado");
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
+
+        if (xEventGroupGetBits(g_events) & WIFI_READY) {
             if (boot.stable && !boot_qr_shown && !boot_pressed_while_qr &&
                 now - boot_pressed_at >= BOOT_QR_HOLD_TIME) {
                 show_music_qr();
@@ -1678,7 +1743,7 @@ void button_task(void* expander_arg) {
                 boot_qr_shown = false;
                 boot_pressed_while_qr = false;
             }
-            if (pwr_edge && pwr.stable) {
+            if (pwr_edge && !pwr.stable) {
                 if (xEventGroupGetBits(g_events) & SLOTS_READY) request_slot_playback(1);
             }
         }
@@ -1718,10 +1783,12 @@ void wifi_event(void*, esp_event_base_t base, int32_t id, void*) {
     }
     if (base != IP_EVENT || id != IP_EVENT_STA_GOT_IP) return;
     g_disconnect_count = 0;
+    bool completed_provisioning = false;
     if (g_provisioning) {
         if (persist_candidate()) {
             stop_portal();
             esp_wifi_set_mode(WIFI_MODE_STA);
+            completed_provisioning = true;
         } else {
             g_provisioning = false;
             g_candidate_ssid.fill('\0');
@@ -1730,6 +1797,7 @@ void wifi_event(void*, esp_event_base_t base, int32_t id, void*) {
         }
     }
     xEventGroupSetBits(g_events, WIFI_READY);
+    if (completed_provisioning) show_idle(true);
     ESP_LOGI(TAG, "Wi-Fi listo; consultando RTDB por HTTPS");
 }
 

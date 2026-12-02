@@ -259,20 +259,22 @@ void View::showWifiSetup(const std::string& ssid, const std::string& password,
     lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
     const std::string wifi_qr = "WIFI:T:WPA;S:" + ssid + ";P:" + password + ";;";
     addQr(content_, wifi_qr, 214, 28, 102);
-    make_label(content_, "Escanea para unirte a esta red", artist_font_,
-               lv_color_hex(0x777164), 20, 326, 226, 44);
 
-    const std::string network = "Red temporal:\n" + ssid;
-    make_label(content_, network.c_str(), artist_font_, lv_color_hex(0x272824),
-               258, 118, 202, 58);
-    make_label(content_, "Después abre en el móvil:\nhttp://192.168.4.1",
-               artist_font_, lv_color_hex(0x272824), 258, 194, 202, 56);
-    const std::string key = "Clave temporal:\n" + password;
-    make_label(content_, key.c_str(), artist_font_, lv_color_hex(0x777164),
-               258, 266, 202, 56);
+    make_label(content_, "Red temporal", artist_font_, lv_color_hex(0x777164),
+               258, 150, 202, 22);
+    make_label(content_, ssid.c_str(), title_font_, lv_color_hex(0x272824),
+               258, 174, 202, 30);
+    make_label(content_, "Clave temporal", artist_font_, lv_color_hex(0x777164),
+               258, 210, 202, 22);
+    make_label(content_, password.c_str(), title_font_, lv_color_hex(0x272824),
+               258, 234, 202, 30);
+    auto* instruction = make_label(
+        content_, "Escanea el QR y abre http://192.168.4.1 en el móvil;\nsi avisa que no hay Internet, permanece conectado a esta red.",
+        artist_font_, lv_color_hex(0x272824), 24, 344, 432, 64);
+    lv_obj_set_style_text_align(instruction, LV_TEXT_ALIGN_CENTER, 0);
     if (!status.empty()) {
         make_label(content_, status.c_str(), artist_font_, lv_color_hex(0x9b4d32),
-                   24, 392, 432, 48);
+                   24, 432, 432, 36);
     }
     loadScreen();
 }

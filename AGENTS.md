@@ -20,7 +20,7 @@ Lee este archivo, `docs/PRIMER_PASO_CODEX.md`, `docs/DEFINICION.md`, `docs/ESTAD
 ## Firmware
 
 - Versiones fijadas para esta fase: ESP-IDF 5.5.5, LVGL 9.5.0, BSP oficial Waveshare 2.0.0 y decodificador `espressif/esp_jpeg` 1.3.2; mismo LVGL en simulador. Desarrollo VS Code/Codex, C/C++ y carga por USB; OTA solo como posibilidad posterior.
-- La autorización de pruebas en placa cubre Wi-Fi/RTDB y lectura de portadas JPEG de Storage para `charlie`; no habilita Firebase Admin, escrituras, audio, portal musical, botones externos, AW9523B, encoder ni OTA. Sí permite probar selección visual de huecos 1 y 2 con BOOT/GPIO0 y PWR/TCA9554 EXIO4 integrados; PWR solo con pulsación corta. El identificador `charlie` solo es el valor de prueba local; no es una credencial.
+- La autorización de pruebas en placa cubre Wi-Fi/RTDB y lectura de portadas JPEG de Storage para `charlie`; no habilita Firebase Admin, escrituras, audio, portal musical, botones externos, AW9523B, encoder ni OTA. Sí permite probar selección visual de huecos 1 y 2 con BOOT/GPIO0 y PWR/TCA9554 EXIO4 integrados. Por instrucción de Carlos, durante esta fase también se permite mantener BOOT+PWR juntos 5 s para borrar solo la configuración Wi-Fi local; soltar cualquiera antes cancela y suprime las acciones individuales. Es un mapeo provisional, no cambia el gesto de producto 2+3. El identificador `charlie` solo es el valor de prueba local; no es una credencial.
 - Sigue siendo obligatorio revisar `docs/HARDWARE.md`; las pruebas físicas y eléctricas no se infieren de la compilación.
 
 ## Cómo avanzar
