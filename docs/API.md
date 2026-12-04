@@ -13,7 +13,7 @@ export FRAME_ID='mi-cuadro-prueba'
 
 El identificador del cuadro tiene entre 1 y 128 caracteres ASCII: letra o número inicial, seguidos de letras, números, guion o guion bajo. `mi-cuadro-prueba` es válido. No es un secreto; la cabecera Bearer solo conserva el transporte existente y no concede ni comprueba permisos. En Swagger, «Authorize» recibe el identificador sin el prefijo `Bearer`. Después, `unset FRAME_ID` lo retira de esa terminal.
 
-Las operaciones de cuadro requieren `Authorization: Bearer ...` con un identificador válido. Ausente o mal formado: 401. El primer `GET /state` crea `slots` y `jobs` vacíos; las peticiones posteriores recuperan el mismo estado. Identificadores distintos generan ámbitos independientes. Las validaciones del cuerpo producen 422, con detalles de Pydantic. Los ejemplos de respuesta son ilustrativos; IDs y tiempos reales cambian.
+Las operaciones de cuadro requieren `Authorization: Bearer ...` con un identificador válido. Ausente o mal formado: 401. El primer `GET /state` crea `slots` y `jobs` vacíos y `home_image: null`; las peticiones posteriores recuperan el mismo estado. Identificadores distintos generan ámbitos independientes. Las validaciones del cuerpo producen 422, con detalles de Pydantic. Los ejemplos de respuesta son ilustrativos; IDs y tiempos reales cambian.
 
 | Método | Ruta | Acceso | Uso |
 |---|---|---|---|

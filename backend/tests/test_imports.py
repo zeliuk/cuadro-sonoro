@@ -20,6 +20,7 @@ KEY_A = frame_key_for(IDENTIFIER_A)
 KEY_B = frame_key_for(IDENTIFIER_B)
 AUTH = {'Authorization': f'Bearer {IDENTIFIER_A}'}
 AUTH_B = {'Authorization': f'Bearer {IDENTIFIER_B}'}
+EMPTY_STATE = {'slots': {}, 'jobs': {}, 'home_image': None}
 client = TestClient(m.app)
 
 @pytest.fixture(autouse=True)
@@ -33,7 +34,7 @@ def test_missing_or_malformed_identifier_is_rejected_but_short_valid_id_works():
     assert client.get('/state').status_code == 401
     assert client.get('/state', headers={'Authorization': 'Bearer bad!id'}).status_code == 401
     assert client.get('/state', headers={'Authorization': 'Bearer ' + 'a' * 129}).status_code == 401
-    assert client.get('/state', headers={'Authorization': 'Bearer mi-cuadro-prueba'}).json() == {'slots': {}, 'jobs': {}}
+    assert client.get('/state', headers={'Authorization': 'Bearer mi-cuadro-prueba'}).json() == EMPTY_STATE
     assert client.post('/imports',headers=AUTH,json={'slot':0,'source_id':'BaW_jenozKc','title':'Test','artist':'Test'}).status_code == 503
     assert client.get('/health').json()['storage_configured'] is False
 
@@ -44,8 +45,8 @@ def test_first_identifier_read_creates_three_empty_slots_and_reuses_the_same_rec
     assert frame_key not in m.store.read_all()
     first = client.get('/state', headers={'Authorization': f'Bearer {identifier}'})
     assert first.status_code == 200
-    assert first.json() == {'slots': {}, 'jobs': {}}
-    assert m.store.read_all()[frame_key] == {'slots': {}, 'jobs': {}}
+    assert first.json() == EMPTY_STATE
+    assert m.store.read_all()[frame_key] == EMPTY_STATE
 
     m.store.mutate(frame_key, lambda state: state['slots'].update({
         'slot-0': {'id': 'existing', 'kind': 'station', 'title': 'Radio', 'url': 'https://example.org/radio'}
@@ -55,7 +56,7 @@ def test_first_identifier_read_creates_three_empty_slots_and_reuses_the_same_rec
     assert len([key for key in m.store.read_all() if key == frame_key]) == 1
 
     other = client.get('/state', headers={'Authorization': f'Bearer {IDENTIFIER_B}'})
-    assert other.json() == {'slots': {}, 'jobs': {}}
+    assert other.json() == EMPTY_STATE
     assert frame_key_for(IDENTIFIER_B) != frame_key
     assert client.get('/state', headers=AUTH).json()['slots']['slot-0']['title'] == 'Radio'
 
@@ -81,7 +82,7 @@ def test_cloud_ensure_transaction_persists_and_reuses_initial_state(monkeypatch)
     reference.value['slots']['slot-0'] = {'id': 'published'}
 
     second = cloud_store.ensure(KEY_A)
-    assert second == {'slots': {'slot-0': {'id': 'published'}}, 'jobs': {}}
+    assert second == {'slots': {'slot-0': {'id': 'published'}}, 'jobs': {}, 'home_image': None}
     assert reference.value == second
 
 
@@ -204,7 +205,7 @@ def test_frames_cannot_read_cancel_or_change_each_others_data():
     m.store.mutate(KEY_A, seed)
 
     assert client.get('/state',headers=AUTH).json()['slots']['slot-1']['title']=='Radio A'
-    assert client.get('/state',headers=AUTH_B).json()=={'slots':{},'jobs':{}}
+    assert client.get('/state',headers=AUTH_B).json()==EMPTY_STATE
     assert client.get('/media/1',headers=AUTH_B).status_code==404
     assert client.post('/jobs/job-a/cancel',headers=AUTH_B).status_code==404
     assert client.delete('/slots/1',headers=AUTH_B).status_code==200
@@ -299,6 +300,6 @@ def test_legacy_sqlite_collection_is_not_assigned_to_a_frame(tmp_path, monkeypat
     monkeypatch.setenv('STATE_DB',str(database))
 
     migrated=StateStore()
-    assert migrated.read(KEY_A)=={'slots':{},'jobs':{}}
+    assert migrated.read(KEY_A)==EMPTY_STATE
     assert migrated.read_all()=={}
     migrated.conn.close()

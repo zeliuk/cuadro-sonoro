@@ -28,7 +28,7 @@ curl -i "$API_BASE/state"
 curl -i "$API_BASE/state" -H "Authorization: Bearer $FRAME_ID"
 ```
 
-Se espera 200 con flags Firebase falsos, 401 si falta el identificador y 200 con `slots`/`jobs` vacíos para cualquier identificador válido. La primera consulta crea el registro SQLite; futuras consultas con el mismo identificador recuperan el mismo estado. Un identificador distinto queda aislado. Si ya había datos locales, no vaciarlos automáticamente: utilizar un `.env`/SQLite de desarrollo dedicado.
+Se espera 200 con flags Firebase falsos, 401 si falta el identificador y 200 con `slots`/`jobs` vacíos y `home_image: null` para cualquier identificador válido. La primera consulta crea el registro SQLite; futuras consultas con el mismo identificador recuperan el mismo estado. Un identificador distinto queda aislado. Si ya había datos locales, no vaciarlos automáticamente: utilizar un `.env`/SQLite de desarrollo dedicado.
 
 Abrir [Swagger](http://127.0.0.1:8000/docs) y comprobar que coincide con el catálogo [API.md](API.md). Guardar y borrar un registro local sintético, sin descargar audio:
 
